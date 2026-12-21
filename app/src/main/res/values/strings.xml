@@ -1,0 +1,16 @@
+<resources>
+<string name="buddy">Coach</string>
+<string name="basis">Wiederhole die Übung mit demselben Gerät und vollständigen Arbeitssätzen. So entsteht ein Vergleich.</string>
+<string name="check_load">Prüfe Technik und Last, bevor du steigerst. Die Vergleichswerte oder der Zielbereich sprechen für eine Überprüfung.</string>
+<string name="hold">Du hattest keine Wiederholung mehr in Reserve. Halte die Last.</string>
+<string name="unknown">Die Reserve ist unbekannt. Bleib vorerst bei der Last und notiere, wie viele Wiederholungen noch möglich waren.</string>
+<string name="one">Eine Wiederholung mehr bei gleicher Last. Du hast in jedem Satz noch Reserve angegeben.</string>
+<string name="raise">Alle Sätze an der Obergrenze mit Reserve. Teste die nächste Stufe am unteren Ende des Zielbereichs.</string>
+<string name="step">Die nächste Stufe ist zu groß. Prüfe eine kleinere Stufe oder halte die Last.</string>
+<string name="maintain">Dein Fokus ist der Erhalt der Leistung. Wiederhole die Sätze mit sauberer Ausführung.</string>
+<string name="unsure">Halte die Ausführung vergleichbar. Bei Unterstützung bedeutet weniger Hilfe mehr Last. Prüfe die effektive Last selbst.</string>
+<string name="incomplete">Noch keine vergleichbaren Arbeitssätze. Starte mit einer Übung, die du wiederholen möchtest.</string>
+<string name="missed">Dieser Termin blieb in zwei Wochen offen. Passt ein anderer Tag besser?</string>
+<string name="conflict">Du hast weniger verfügbare Tage als geplante Einheiten. Prüfe die Verteilung für die nächste Woche.</string>
+<string name="continue_work">Deine Einheit ist noch offen. Setze sie im Training fort.</string>
+</resources>

@@ -1,0 +1,12 @@
+<resources>
+    <style name="GymPickerLight" parent="android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">#3B5C09</item>
+        <item name="android:colorBackground">#F5F7F1</item>
+        <item name="android:textColorPrimary">#162012</item>
+    </style>
+    <style name="GymPickerDark" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#D8F872</item>
+        <item name="android:colorBackground">#1C211D</item>
+        <item name="android:textColorPrimary">#F2F5EF</item>
+    </style>
+</resources>
