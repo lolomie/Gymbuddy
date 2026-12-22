@@ -83,3 +83,14 @@ Beispiel für einen isolierten Bildlauf nach Installation von App und Test-APK a
 adb shell am instrument -w -e class de.gymos.BlueprintTest -e design dark -e screens 04,10,13,31,40 de.gymos.test/androidx.test.runner.AndroidJUnitRunner
 adb exec-out run-as de.gymos cat files/screen-04-dark.png > heute.png
 ```
+
+Die korrigierte Abschlussansicht, der Vergleich mit identischer Last, die Bestleistungen, die historische Korrektur und die Teilvorschau wurden im erneuten Lauf aufgenommen. Der echte Versand über eine andere App bleibt offen. Der isolierte Test für die Teilvorschau wartet auf die fertig gerenderte Karte.
+
+### Offene Abnahme
+
+- Keine vollständige visuelle Übereinstimmung mit allen 81 Zuständen nachgewiesen. Die Vorlage enthält auch Hersteller- und Systemansichten. Die Zahl der Dateien zählt zusätzliche helle Varianten mit.
+- Unter anderem fehlen eigene Bildnachweise für die Prognose ohne ausreichende Daten (36), das Widget, System-Countdown und Berechtigungen sowie Health Connect (51–54), die Wiederherstellungsabfrage (65), Zielmarke und Rücknahme einer übernommenen Auswahl (77–78) sowie Fallback, blockiertes Signal und Widgetgrößen (79–81).
+- Sichtbare Abweichungen bleiben bei Auswahlfeldern, dem Satzartmenü, dem Listenaufbau in den Einstellungen und dem Umfang der Detailansichten. Bei vielen Sätzen ist Scrollen erforderlich. Die Muskelübersicht ist schematisch. Der Trainingsvergleich und die Bestleistungen sind in die Abschlussansicht integriert.
+- Die vorliegenden Geräteergebnisse gelten für den jeweiligen Prüfschritt. Der vollständige connectedDebugAndroidTest-Lauf war wegen der unsortierten Testabfrage rot. Nach deren Korrektur lief der betroffene Test separat erfolgreich. Die erneute APK-Erstellung, Android-Test-APK, lokalen Tests und Lint waren erfolgreich.
+
+Das Screenshot-Archiv umfasst 78 PNGs zu 70 der 81 Referenznummern einschließlich acht zusätzlicher heller Varianten. Die Übungssuche nach „Bank“ bestand im separaten Lauf mit eingeblendeter Tastatur. Die Übungsdetails wurden vor dem Fokus-Timeout beim Wechsel zur Suche aufgenommen.
