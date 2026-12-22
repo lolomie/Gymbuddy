@@ -3,11 +3,12 @@ package de.gymos
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
@@ -46,11 +47,20 @@ fun CoachFace(
                 )
             }
             Text(
-                title,
+                title.uppercase(Locale.GERMAN),
+                fontFamily =
+                    androidx.compose.ui.text.font.FontFamily(
+                        androidx.compose.ui.text.font.Typeface(
+                            android.graphics.Typeface.create(
+                                "sans-serif-condensed",
+                                android.graphics.Typeface.BOLD,
+                            )
+                        )
+                    ),
                 color = OnLime,
                 fontWeight = FontWeight.Black,
-                fontSize = 27.sp,
-                lineHeight = 30.sp,
+                fontSize = 34.sp,
+                lineHeight = 36.sp,
                 letterSpacing = (-.7).sp,
             )
             Text(
@@ -71,7 +81,8 @@ fun CoachFace(
             if (button != null)
                 Button(
                     click,
-                    Modifier.heightIn(min = 48.dp),
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    shape = rounded,
                     colors =
                         ButtonDefaults.buttonColors(containerColor = OnLime, contentColor = Lime),
                 ) {
@@ -88,30 +99,17 @@ fun WeekStrip(stats: Analysis) {
     val ratio by
         androidx.compose.animation.core.animateFloatAsState(
             (stats.count.toFloat() / goal).coerceIn(0f, 1f),
+            animationSpec =
+                if (LocalMotion.current) androidx.compose.animation.core.spring()
+                else androidx.compose.animation.core.snap(),
             label = "Wochenziel",
         )
     val accent = Accent
     val base = Line
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(80.dp), contentAlignment = Alignment.Center) {
-                Canvas(Modifier.fillMaxSize().padding(5.dp)) {
-                    val stroke = Stroke(8.dp.toPx(), cap = StrokeCap.Round)
-                    drawCircle(base, style = stroke)
-                    drawArc(accent, -90f, 360 * ratio, false, style = stroke)
-                }
-                Text(
-                    (100 * stats.count / goal).toString() + " %",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-            Spacer(Modifier.width(16.dp))
-            Column(Modifier.weight(1f)) {
-                Label("Wochenziel")
-                Heading(stats.count.toString() + " / " + goal, 36)
-                Hint("Einheiten abgeschlossen")
-            }
+            Box(Modifier.weight(1f)) { Label("Diese Woche") }
+            Hint("${stats.count} / $goal Einheiten")
         }
         Row(Modifier.fillMaxWidth()) {
             weekdays.forEachIndexed { i, label ->
@@ -142,7 +140,7 @@ fun WeekStrip(stats: Analysis) {
                     ) {
                         if (done)
                             Icon(
-                                painterResource(R.drawable.mark),
+                                androidx.compose.material.icons.Icons.Default.Check,
                                 "Training am " + date.short(),
                                 tint = OnLime,
                             )
@@ -153,7 +151,7 @@ fun WeekStrip(stats: Analysis) {
                 }
             }
         }
-        Hint("Punkt · geplant     /// · trainiert")
+        Track(ratio)
     }
 }
 
@@ -161,174 +159,120 @@ fun WeekStrip(stats: Analysis) {
 fun Overview(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit, open: (String) -> Unit) {
     val data = stats.data
     val live = data.live
-    val phase = data.phase
     val done = stats.history.firstOrNull { it.start.date(stats.zone) == stats.today }
     val next = stats.next
-    val scheduled = next?.takeIf { it.first == stats.today }?.second
-    val rest = next != null && scheduled == null
-    var weigh by remember { mutableStateOf(false) }
-    var goals by remember { mutableStateOf(false) }
-    var plan by remember { mutableStateOf<PlanDraft?>(null) }
-    val tip = remember(stats) { stats.focusTip() }
-    val pending = tip?.let { stats.pending(it.last.session.day, it.exercise, it.last.goal) }
-    val milestone =
-        tip?.let {
-            phase
-                ?.takeIf { p -> p.focus == it.exercise }
-                ?.milestone(it.last, data.exercise(it.exercise).name)
-        }
+    val rest = live == null && done == null && next != null && next.first > stats.today
+    val empty = live == null && done == null && next == null && stats.history.isEmpty()
+    val note = remember(stats) { stats.voice() }
     Column {
-        Label(stats.today.format(DateTimeFormatter.ofPattern("EEEE, d. MMMM", Locale.GERMAN)))
         Title("Heute")
+        Hint(stats.today.format(DateTimeFormatter.ofPattern("EEEE, d. MMMM", Locale.GERMAN)))
     }
-    when {
-        live != null ->
-            CoachFace(
-                "Weiter geht’s.",
-                "Deine bestätigten Sätze sind gespeichert. Mach bei deiner offenen Einheit weiter.",
-                live.name,
-            )
-        done != null && data.decisions.any { it.resultSession == done.id } -> {
-            val d = data.decisions.first { it.resultSession == done.id }
-            CoachFace(
-                d.outcome(stats).label + ".",
-                "Vergleiche deine Vorgabe mit den bestätigten Sätzen im Ergebnis.",
-                data.exercise(d.exercise).name,
-            )
-        }
-        pending != null ->
-            CoachFace(
-                "Dein Versuch steht.",
-                data.exercise(pending.exercise).label + " · für die nächste passende Einheit.",
-                pending.load.fmt() + " kg   /   " + pending.rows().joinToString(" · "),
-                "Vormerkung ansehen",
-            ) {
-                go(2)
-            }
-        tip != null -> {
-            val name = data.exercise(tip.exercise).name
-            CoachFace(
-                when {
-                    milestone?.startsWith("Etappenziel erreicht") == true -> "Ziel erreicht."
-                    tip.kg != null -> "Zeit für den nächsten Schritt."
-                    else -> name
-                },
-                milestone
-                    ?: ((if (tip.kg != null) "$name · " else "") +
-                        stringResource(tip.reason.message)),
-                tip.kg?.let { it.fmt() + " kg   /   " + tip.reps.joinToString(" · ") },
-                "Empfehlung ansehen",
-            ) {
-                go(2)
-            }
-        }
-        done != null ->
-            CoachFace(
-                "Einheit geschafft.",
-                "Dein Training ist gespeichert. Im Ergebnis kannst du die Sätze noch einmal prüfen.",
-            )
-        rest ->
-            CoachFace(
-                "Heute ist Ruhetag.",
-                "Dein nächster Termin ist am " +
-                    next.first.short() +
-                    ". Prüfe, wie er in deine Woche passt.",
-                button = "Zur Zeitplanung",
-            ) {
-                go(2)
-            }
-        phase?.mode == LOSE ->
-            CoachFace(
-                "Kraft im Blick.",
-                "Wiederhole deine Fokusübung am selben Gerät. So kannst du deine Leistung unabhängig vom Gewichtstrend verfolgen.",
-                button = "Zum Coach",
-            ) {
-                go(2)
-            }
-        else ->
-            CoachFace(
-                if (stats.history.isEmpty()) "Dein erster Schritt." else "Bleib im Rhythmus.",
-                when {
-                    scheduled != null ->
-                        "Heute steht " +
-                            scheduled.name +
-                            " an. Bestätige deine Arbeitssätze für den nächsten Vergleich."
-                    phase?.focus != null ->
-                        "Trainiere " +
-                            data.exercise(phase.focus).label +
-                            " für deinen nächsten Vergleich."
-                    else -> "Starte frei oder wähle eine Vorlage, die zu deiner Woche passt."
-                },
-                button = if (next == null) "Vorlage ansehen" else "Zum Coach",
-            ) {
-                if (next == null)
-                    plan = data.profile?.proposal(data.weeklyOn(stats.today)) ?: draft("Ganzkörper")
-                else go(2)
-            }
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Label(
-            when {
-                live != null -> "Live"
-                done != null -> "Abgeschlossen"
-                rest -> "Nächster Termin"
-                scheduled != null -> "Heute geplant"
-                else -> "Ohne Plan"
-            }
+    if (empty) {
+        Heading("Dein erster Schritt.", 25)
+        Hint(
+            "Erstelle einen Plan oder starte direkt frei. GYM.OS lernt mit deinen bestätigten Sätzen."
         )
-        Heading(live?.name ?: done?.name ?: next?.second?.name ?: "Freies Training", 26)
-        if (next != null && live == null) {
-            val items = data.targetsOf(next.second.id)
-            Hint(
-                (if (done != null) "Danach · " + next.second.name + " · " else "") +
-                    next.first.short() +
-                    " · " +
-                    items.size +
-                    " Übungen · ca. " +
-                    items.sumOf { it.goal.minutes() } +
-                    " Min."
-            )
+    }
+    if (rest) {
+        Label("Geplanter Ruhetag")
+        Heading("Erholung zählt.", 32)
+        Hint("Dein nächstes Training steht am " + next!!.first.short() + " an.")
+    }
+    if (!rest)
+        Surface(Modifier.fillMaxWidth(), shape = rounded) {
+            Column {
+                if (!rest && live == null) {
+                    Box {
+                        Image(
+                            painterResource(R.drawable.training),
+                            null,
+                            Modifier.fillMaxWidth().height(if (empty) 164.dp else 104.dp),
+                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        )
+                        Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
+                            MusicButton(data, vm)
+                        }
+                    }
+                }
+                if (!empty)
+                    Column(Modifier.padding(16.dp)) {
+                        Label(
+                            when {
+                                live != null -> "Training läuft"
+                                done != null -> "Abgeschlossen"
+                                rest -> "Nächster Termin · " + next!!.first.short()
+                                else -> "Nächste Einheit"
+                            }
+                        )
+                        Heading(
+                            live?.name ?: done?.name ?: next?.second?.name ?: "Freies Training",
+                            25,
+                        )
+                        if (live != null)
+                            Hint(
+                                "${data.movesOf(live.id).sumOf{data.setsOf(it.id).count{r->r.confirmed}}} bestätigte Sätze"
+                            )
+                        else if (done != null)
+                            Hint(
+                                stats.finishNote(done).takeIf { data.options.quotes }
+                                    ?: "Einheit gespeichert"
+                            )
+                        else
+                            next?.second?.let { day ->
+                                val items = data.targetsOf(day.id)
+                                Hint(
+                                    "${items.size} Übungen  /  ca. ${items.sumOf{it.goal.minutes()}} min"
+                                )
+                            }
+                    }
+            }
         }
+    if (!rest)
         Primary(
             when {
                 live != null -> "Training fortsetzen"
                 done != null -> "Ergebnis ansehen"
                 rest -> "Training ansehen"
+                empty -> "Trainingsplan wählen"
                 else -> "Training starten"
-            },
-            play = done == null,
+            }
         ) {
             when {
-                live != null -> go(1)
+                live != null || rest || empty -> go(1)
                 done != null -> open(done.id)
-                rest -> go(1)
-                else -> vm.runAction({ go(1) }) { start(scheduled) }
+                else -> vm.runAction({ go(1) }) { start(next?.second) }
+            }
+        }
+    if (empty) {
+        TextButton({ vm.runAction({ go(1) }) { start() } }, Modifier.fillMaxWidth()) {
+            Text("Freies Training starten")
+        }
+        return
+    }
+    Panel(Modifier.clickable { vm.destination.value = "gymos.calendar" }) { WeekStrip(stats) }
+    if (data.options.quotes && done == null) {
+        Surface(Modifier.fillMaxWidth().clickable { go(2) }, shape = rounded, color = Raised) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Label("✦  Dein Coach")
+                Heading(note.title, 18)
+                Text(note.brief, fontSize = 16.sp, lineHeight = 22.sp)
             }
         }
     }
-    HorizontalDivider(color = Line)
-    WeekStrip(stats)
-    if (data.profile?.showWeight == true)
+    if (rest)
+        Route("Woche ansehen", "Nächste Einheit · " + next!!.second.name) {
+            vm.destination.value = "gymos.calendar"
+        }
+    if (!rest && data.profile?.showWeight == true)
         Route(
-            "Gewicht eintragen",
-            data.weights
-                .maxByOrNull { it.day }
-                ?.let { it.grams.kgText() + " kg · " + it.day.calendar().short() },
+            "Gewicht" +
+                (data.weights.maxByOrNull { it.day }?.let { "  " + it.grams.kgText() + " kg" }
+                    ?: " eintragen")
         ) {
-            weigh = true
+            vm.destination.value = "gymos.weight"
         }
-    ReportLink(stats, vm)
-    if (data.profile?.setup == "later" && live == null) {
-        Route("Ziel wählen") { goals = true }
-        TextButton({
-            vm.runAction { dao.save(requireNotNull(data.profile).copy(setup = "done")) }
-        }) {
-            Text("Später in den Einstellungen")
-        }
-    }
-    if (goals) Goals(data, vm) { goals = false }
-    if (weigh) Weigh(data, vm) { weigh = false }
-    plan?.let { PlanEditor(it, data, vm) { plan = null } }
+    HealthToday(stats.today)
 }
 
 @Composable
@@ -338,99 +282,157 @@ fun Coach(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit) {
     val ids =
         (listOfNotNull(phase?.focus) + stats.efforts.asReversed().map { it.exercise }).distinct()
     var selected by remember(phase?.id) { mutableStateOf<String?>(null) }
-    val exercise = selected?.takeIf { it in ids } ?: ids.firstOrNull()
-    val tip = remember(stats, exercise) { stats.focusTip(exercise) }
+    val planned = remember(stats) { stats.plannedTip() }
+    val exercise = selected?.takeIf { it in ids } ?: planned?.exercise ?: ids.firstOrNull()
+    val tip =
+        remember(stats, exercise) {
+            planned?.takeIf { it.exercise == exercise } ?: stats.focusTip(exercise)
+        }
+    val saved =
+        if (tip != null && tip === planned)
+            stats.next?.let { stats.pending(it.second.id, tip.exercise, tip.last.goal) }
+        else null
     var goals by remember { mutableStateOf(false) }
     var time by remember { mutableStateOf(false) }
-    Title("Coach")
-    if (ids.size > 1 && data.live == null) ExerciseChoice(data, ids, exercise) { selected = it }
+    Column {
+        Title("Coach")
+        Hint("Dein nächster Schritt")
+    }
+    var panel by remember { mutableStateOf("") }
+    val note = remember(stats) { stats.voice() }
     if (data.live != null)
         CoachFace(
-            "Training läuft.",
-            "Schließe deine Einheit ab, um den nächsten Vergleich zu sehen.",
+            "Deine Einheit läuft.",
+            if (data.options.quotes) note.brief else "Deine Sätze sind gespeichert.",
             button = "Weitertrainieren",
         ) {
             go(1)
         }
     else if (tip != null) {
         val name = data.exercise(tip.exercise).name
-        val milestone = phase?.takeIf { it.focus == tip.exercise }?.milestone(tip.last, name)
-        if (milestone != null)
-            CoachFace(
-                "Deine Etappe.",
-                milestone,
-                phase.goalKg!!.fmt() + " kg · " + phase.count + " × " + phase.reps,
-            )
-        Buddy { TipBody(stats, tip, vm) }
-    } else {
-        val paused = data.phases.any { it.status == PAUSED }
         CoachFace(
-            if (paused) "Ziel pausiert." else "Dein Fokus.",
-            when {
-                paused -> "Du kannst deine Zielphase jederzeit wieder aufnehmen."
-                exercise != null ->
-                    "Wiederhole " +
-                        data.exercise(exercise).label +
-                        " mit vollständigen Arbeitssätzen und notiere deine Reserve."
-                else ->
-                    "Wähle eine Übung, deren Entwicklung du beobachten möchtest. Nach zwei vergleichbaren Einheiten prüfe ich deine Last."
+            if (saved != null) "Deine Vormerkung."
+            else
+                when (tip.reason) {
+                    Advice.ONE -> "Eine\nWiederholung."
+                    Advice.RAISE -> "Nächste Stufe."
+                    else -> name
+                },
+            name + " · " + stringResource(tip.reason.message),
+            (saved?.load ?: tip.kg)?.let {
+                it.fmt() + " kg  /  " + (saved?.rows() ?: tip.reps).joinToString(" / ")
             },
-            button = "Ziele öffnen",
+            "Empfehlung ansehen",
         ) {
-            goals = true
+            panel = "Empfehlung"
         }
-    }
-    Route(phase?.mode ?: "Persönliche Ziele", phase?.focus?.let { data.exercise(it).label }) {
-        goals = true
-    }
-    stats.history
-        .firstOrNull { s -> data.decisions.any { it.resultSession == s.id } }
-        ?.let {
-            Label("Letzter Folgetest · " + it.start.date(stats.zone).short())
-            TrialResults(stats, it)
+    } else
+        CoachFace(
+            if (data.phases.any { it.status == PAUSED }) "Ziel pausiert." else "Dein Anfang zählt.",
+            "Nach zwei vergleichbaren Einheiten prüfe ich deine Last.",
+            button = if (data.activeDays.isEmpty()) "Training planen" else "Training ansehen",
+        ) {
+            go(1)
         }
-    Heading("Deine Woche", 26)
-    val first = stats.history.lastOrNull()?.start?.date(stats.zone)
-    if (first != null) {
-        val weeks = (1L..4L).map { stats.week.minusWeeks(it) }.filter { it >= first }
-        if (weeks.isNotEmpty()) {
-            val active = weeks.count { stats.weekCount(it) > 0 }
-            Hint("Konstanz · $active von ${weeks.size} vollen Wochen aktiv")
-            if (active < weeks.size && data.days.isEmpty())
-                Text("Ein fester Termin kann dir helfen, regelmäßig zu trainieren.")
+    Column {
+        Label("Deine Vision")
+        Heading(
+            data.options.vision.ifBlank {
+                if (data.options.fitness) "Kraft & Fitness"
+                else phase?.mode ?: "Dein persönliches Ziel"
+            },
+            24,
+        )
+        if (data.options.quotes)
+            TextButton({ panel = "Persönlicher Impuls" }) { Text("Persönlichen Impuls öffnen  ›") }
+    }
+    Column {
+        ReportLink(stats, vm)
+        Route("Zielpfad", phase?.focus?.let { data.exercise(it).label } ?: "Persönliche Vision") {
+            panel = "Zielpfad"
         }
+        if (data.live == null && stats.history.isNotEmpty()) NextWeek(stats, vm)
+        Route("Konstanz & Ausblick") { panel = "Entwicklung" }
     }
-    WeekStrip(stats)
-    val days = data.profile?.availableDays().orEmpty()
-    if (
-        days.isNotEmpty() &&
-            (days.size < data.weeklyOn(stats.today) || data.days.any { it.weekday !in days })
-    )
-        Route("Verfügbarkeit prüfen", stringResource(R.string.conflict)) { goals = true }
-    ReportLink(stats, vm)
-    if (data.days.isNotEmpty())
-        Route("Zeitplanung öffnen", "Termine, Dauer und Kurzversionen") { time = true }
-    else Route("Training planen", "Lege deine ersten Termine fest.") { go(1) }
-    val focus = exercise
-    if (focus != null || (data.profile?.showWeight == true && data.weights.isNotEmpty()))
-        Heading("Entwicklung & Ausblick", 26)
-    if (focus != null) {
-        if (phase?.focus == focus && phase?.goalKg != null)
-            Hint(
-                "Etappenziel · " +
-                    phase.count +
-                    " × " +
-                    phase.reps +
-                    " bei " +
-                    phase.goalKg.fmt() +
-                    " kg"
-            )
-        ForceTrend(stats, focus)
-    }
-    if (data.profile?.showWeight == true && data.weights.isNotEmpty()) {
-        phase?.targetGrams?.let { Hint("Zielgewicht · " + it.kgText() + " kg") }
-        WeightSummary(data, stats.today)
-        BodyTrend(data, stats.today)
+    when (panel) {
+        "Persönlicher Impuls" ->
+            Sheet(panel, { panel = "" }) {
+                Image(
+                    painterResource(R.drawable.training),
+                    null,
+                    Modifier.fillMaxWidth().aspectRatio(2.5f).clip(rounded),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                )
+                if (data.options.vision.isNotBlank()) {
+                    Label("Deine Vision")
+                    Heading(data.options.vision, 26)
+                }
+                Title(note.title)
+                Text(note.brief)
+                Text(note.detail, fontSize = 18.sp, lineHeight = 28.sp)
+            }
+        "Empfehlung" -> if (tip != null) Sheet(panel, { panel = "" }) { TipBody(stats, tip, vm) }
+        "Zielpfad" -> Roadmap(stats, vm) { panel = "" }
+        "Entwicklung" ->
+            Sheet(panel, { panel = "" }) {
+                if (ids.size > 1) ExerciseChoice(data, ids, exercise) { selected = it }
+                if (tip != null) Buddy { TipBody(stats, tip, vm) }
+                stats.history
+                    .firstOrNull { s -> data.decisions.any { it.resultSession == s.id } }
+                    ?.let {
+                        Label("Letzter Folgetest · " + it.start.date(stats.zone).short())
+                        TrialResults(stats, it)
+                    }
+                Heading("Deine Woche", 26)
+                val first = stats.history.lastOrNull()?.start?.date(stats.zone)
+                if (first != null) {
+                    val weeks = (1L..4L).map { stats.week.minusWeeks(it) }.filter { it >= first }
+                    if (weeks.isNotEmpty()) {
+                        val active = weeks.count { stats.weekCount(it) > 0 }
+                        Hint("Konstanz · $active von ${weeks.size} vollen Wochen aktiv")
+                        if (active < weeks.size && data.activeDays.isEmpty())
+                            Text("Ein fester Termin kann dir helfen, regelmäßig zu trainieren.")
+                    }
+                }
+                WeekStrip(stats)
+                val days = data.profile?.availableDays().orEmpty()
+                if (
+                    days.isNotEmpty() &&
+                        (days.size < data.weeklyOn(stats.today) ||
+                            data.activeDays.any { it.weekday !in days })
+                )
+                    Route("Verfügbarkeit prüfen", stringResource(R.string.conflict)) {
+                        goals = true
+                    }
+                Momentum(stats, vm)
+                ReportLink(stats, vm)
+                if (data.activeDays.isNotEmpty())
+                    Route("Zeitplanung öffnen", "Termine, Dauer und Kurzversionen") { time = true }
+                else Route("Training planen", "Lege deine ersten Termine fest.") { go(1) }
+                val focus = exercise
+                if (
+                    focus != null || (data.profile?.showWeight == true && data.weights.isNotEmpty())
+                )
+                    Heading("Entwicklung & Ausblick", 26)
+                if (focus != null) {
+                    if (phase?.focus == focus && phase?.goalKg != null)
+                        Hint(
+                            "Etappenziel · " +
+                                phase.count +
+                                " × " +
+                                phase.reps +
+                                " bei " +
+                                phase.goalKg.fmt() +
+                                " kg"
+                        )
+                    ForceTrend(stats, focus)
+                }
+                if (data.profile?.showWeight == true && data.weights.isNotEmpty()) {
+                    phase?.targetGrams?.let { Hint("Zielgewicht · " + it.kgText() + " kg") }
+                    WeightSummary(data, stats.today)
+                    BodyTrend(data, stats.today)
+                }
+            }
     }
     if (goals) Goals(data, vm) { goals = false }
     if (time) TimePreview(stats, vm) { time = false }

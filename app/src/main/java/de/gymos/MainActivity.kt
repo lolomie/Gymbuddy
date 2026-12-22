@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.*
 
 @HiltAndroidApp
 class GymApp : Application() {
+    @Volatile var visible = false
     @Inject lateinit var database: GymDatabase
 
     override fun onCreate() {
@@ -36,8 +37,9 @@ class GymApp : Application() {
                 } catch (_: Exception) {
                     return@launch
                 }
+            widgets(data)
             reminders(this@GymApp, data.notifications.enabled)
-            scheduleRest(this@GymApp, data.live?.pause ?: 0)
+            syncRest(this@GymApp, database)
         }
     }
 }
@@ -51,7 +53,7 @@ object Storage {
     @Singleton
     fun provide(@ApplicationContext context: Context): GymDatabase =
         Room.databaseBuilder(context, GymDatabase::class.java, "gym.db")
-            .addMigrations(migration12, migration23)
+            .addMigrations(migration12, migration23, migration34)
             .addCallback(
                 object : androidx.room.RoomDatabase.Callback() {
                     override fun onOpen(db: androidx.sqlite.db.SupportSQLiteDatabase) {
@@ -64,6 +66,8 @@ object Storage {
 
 @HiltViewModel
 class GymViewModel @Inject constructor(val store: Store) : ViewModel() {
+    val incoming = MutableStateFlow<String?>(null)
+    val destination = MutableStateFlow("")
     val message = MutableStateFlow<String?>(null)
     val data =
         store.state
@@ -72,17 +76,19 @@ class GymViewModel @Inject constructor(val store: Store) : ViewModel() {
 
     fun exportBackup(uri: android.net.Uri?) {
         viewModelScope.launch {
-            message.value = try {
-                val file = withContext(Dispatchers.IO) {
-                    store.backupSnapshot().saveBackup(store.context.contentResolver, uri)
+            message.value =
+                try {
+                    val file =
+                        withContext(Dispatchers.IO) {
+                            store.backupSnapshot().saveBackup(store.context.contentResolver, uri)
+                        }
+                    val path = if (uri == null) "Downloads/" else ""
+                    "JSON-Backup geprüft · ${file.size} Byte\n$path${file.name}"
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    "Backup konnte nicht geschrieben oder geprüft werden. Wähle einen anderen Speicherort."
                 }
-                val path = if (uri == null) "Downloads/" else ""
-                "JSON-Backup geprüft · ${file.size} Byte\n$path${file.name}"
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                "Backup konnte nicht geschrieben oder geprüft werden. Wähle einen anderen Speicherort."
-            }
         }
     }
 
@@ -104,18 +110,106 @@ class GymViewModel @Inject constructor(val store: Store) : ViewModel() {
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+    override fun onResume() {
+        super.onResume()
+        (application as GymApp).visible = true
+        lifecycleScope.launch(Dispatchers.IO) { syncRest(application, vm.store.db) }
+    }
+
+    override fun onPause() {
+        (application as GymApp).visible = false
+        super.onPause()
+    }
+
     private val vm: GymViewModel by viewModels()
     // Register before the UI loads so a recreated activity receives the picker result.
-    private val backupFile = registerForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")
-    ) { uri -> uri?.let { vm.exportBackup(it) } }
+    private val backupFile =
+        registerForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts.CreateDocument(
+                "application/json"
+            )
+        ) { uri ->
+            uri?.let { vm.exportBackup(it) }
+        }
+
+    private fun route(intent: android.content.Intent) {
+        val action = intent.action.orEmpty()
+        if (action == android.content.Intent.ACTION_SEND) {
+            val uri =
+                androidx.core.content.IntentCompat.getParcelableExtra(
+                    intent,
+                    android.content.Intent.EXTRA_STREAM,
+                    android.net.Uri::class.java,
+                )
+            lifecycleScope.launch {
+                try {
+                    vm.incoming.value =
+                        if (
+                            uri != null &&
+                                uri.scheme == "content" &&
+                                uri.authority != "de.gymos.files"
+                        )
+                            withContext(Dispatchers.IO) {
+                                checkNotNull(contentResolver.openInputStream(uri)).readTransfer()
+                            }
+                        else
+                            requireNotNull(intent.getStringExtra(android.content.Intent.EXTRA_TEXT))
+                                .also { require(it.length <= FILE_LIMIT) }
+                } catch (_: Exception) {
+                    vm.message.value = "Datei nicht lesbar oder zu groß."
+                }
+            }
+        }
+        if (
+            action == "gymos.start" &&
+                runCatching {
+                        androidx.core.content.IntentCompat.getParcelableExtra(
+                            intent,
+                            "widget",
+                            android.app.PendingIntent::class.java,
+                        )
+                    }
+                    .getOrNull() != openSession()
+        )
+            return
+        vm.destination.value = action
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        route(intent)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) route(intent)
         enableEdgeToEdge()
+        val shortcuts = getSystemService(android.content.pm.ShortcutManager::class.java)
+        if (!shortcuts.isRateLimitingActive)
+            runCatching {
+                shortcuts.dynamicShortcuts =
+                    listOf(
+                            "gymos.resume" to "Zum Training",
+                            "gymos.weight" to "Gewicht erfassen",
+                            "gymos.calendar" to "Wochenplan",
+                        )
+                        .map { (id, title) ->
+                            android.content.pm.ShortcutInfo.Builder(this, id)
+                                .setShortLabel(title)
+                                .setIntent(
+                                    android.content
+                                        .Intent(this, MainActivity::class.java)
+                                        .setAction(id)
+                                )
+                                .build()
+                        }
+            }
         setContent {
             val data by vm.data.collectAsStateWithLifecycle()
-            val light = data?.light == true
+            val light =
+                if (data?.options?.systemTheme == true)
+                    !androidx.compose.foundation.isSystemInDarkTheme()
+                else data?.light == true
             SideEffect {
                 val controller =
                     androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
@@ -123,8 +217,12 @@ class MainActivity : ComponentActivity() {
                 controller.isAppearanceLightNavigationBars = light
             }
             val message by vm.message.collectAsStateWithLifecycle()
-            GymTheme(data?.light == true) {
-                data?.let { GymScreen(it, vm) { backupFile.launch(backupName()) } }
+            GymTheme(light) {
+                data?.let {
+                    CompositionLocalProvider(LocalMotion provides it.options.animation) {
+                        GymScreen(it, vm) { backupFile.launch(backupName()) }
+                    }
+                }
                     ?: androidx.compose.material3.Surface(
                         androidx.compose.ui.Modifier.fillMaxSize()
                     ) {

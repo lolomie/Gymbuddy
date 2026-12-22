@@ -2,6 +2,7 @@ package de.gymos
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -31,6 +32,7 @@ fun GoalEditor(data: Snapshot, vm: GymViewModel, first: Boolean, close: () -> Un
     val base = data.profile ?: return
     var step by remember { mutableIntStateOf(0) }
     var mode by remember { mutableStateOf(current?.mode ?: BUILD) }
+    var fitness by remember { mutableStateOf(data.options.fitness) }
     var profile by remember { mutableStateOf(base) }
     var weekly by remember { mutableIntStateOf(data.weeklyOn(now)) }
     var budget by remember { mutableStateOf(base.budget.takeIf { it > 0 }?.toString().orEmpty()) }
@@ -41,9 +43,15 @@ fun GoalEditor(data: Snapshot, vm: GymViewModel, first: Boolean, close: () -> Un
     var target by remember { mutableStateOf(current?.targetGrams?.kgText().orEmpty()) }
     var weight by remember { mutableStateOf("") }
     var create by remember { mutableStateOf(false) }
-    val proposal =
+    var split by
         remember(profile.available, weekly) {
-            if (data.plans.isEmpty()) profile.proposal(weekly) else null
+            mutableStateOf(profile.proposal(weekly)?.plan?.name ?: "Ganzkörper")
+        }
+    val proposal =
+        remember(profile.available, weekly, split) {
+            if (data.plans.isEmpty() && split != "Individuell")
+                profile.proposal(weekly, split) ?: draft(split)
+            else null
         }
     fun skip() {
         if (first) vm.runAction(close) { dao.save(base.copy(setup = "done")) } else close()
@@ -51,6 +59,7 @@ fun GoalEditor(data: Snapshot, vm: GymViewModel, first: Boolean, close: () -> Un
     fun save(simple: Boolean) {
         vm.runAction(close) {
             db.withTransaction {
+                changeOptions { it.copy(fitness = fitness) }
                 dao.save(profile.copy(setup = "done", budget = budget.toIntOrNull() ?: 0))
                 if (first) weekly(weekly, true)
                 setPhase(
@@ -70,60 +79,31 @@ fun GoalEditor(data: Snapshot, vm: GymViewModel, first: Boolean, close: () -> Un
             }
         }
     }
-    Sheet(if (first) "GYM.OS" else "Ziel ändern", { if (step > 0) step-- else skip() }) {
-        Track((step + 1) / 3f)
+    Sheet(
+        if (first) listOf("Dein Ziel", "Dein Alltag", "Plan erstellen", "Vorschau")[step]
+        else "Ziel ändern",
+        { if (step > 0) step-- else skip() },
+    ) {
         when (step) {
             0 -> {
-                Label("01 / 03   ·   Start")
-                Title("Dein Ziel")
-                CoachFace(
-                    "Was zählt für dich?",
-                    "Wähle dein Ziel. Ich zeige dir nach jedem Training, wie nah du deiner nächsten Etappe bist.",
-                )
-                listOf(BUILD, LOSE).forEachIndexed { i, title ->
-                    Surface(
-                        onClick = {
-                            mode = title
-                            step = 1
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = MaterialTheme.colorScheme.surface,
-                        shape = rounded,
-                    ) {
-                        Column(
-                            Modifier.padding(20.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Box(Modifier.weight(1f)) {
-                                    Label(if (i == 0) "01   /   Kraft" else "02   /   Gewicht")
-                                }
-                                Icon(
-                                    androidx.compose.ui.res.painterResource(
-                                        if (i == 0) R.drawable.weight else R.drawable.trend
-                                    ),
-                                    null,
-                                    tint = Accent,
-                                    modifier = Modifier.size(32.dp),
-                                )
-                            }
-                            Heading(title, 26)
-                            Hint(
-                                if (i == 0) "Wiederholungen steigern und stärker werden."
-                                else "Gewicht beobachten und Kraft erhalten."
-                            )
-                        }
+                Spacer(Modifier.height(16.dp))
+                Title("Wofür trainierst du?")
+                Hint("Dein Coach richtet sich nach deinem Ziel. Du kannst es jederzeit ändern.")
+                Spacer(Modifier.height(16.dp))
+                listOf(BUILD, LOSE, "Kraft & Fitness").forEachIndexed { i, title ->
+                    OptionRow(title, if (fitness) i == 2 else mode == title) {
+                        fitness = i == 2
+                        mode = if (fitness) BUILD else title
                     }
                 }
-                Action(if (first) "Erst mal frei trainieren" else "Zurück") { skip() }
-                Hint("Alle Daten bleiben auf deinem Gerät.")
+                Spacer(Modifier.weight(1f))
+                Primary("Weiter") { step = 1 }
+                TextButton({ skip() }, Modifier.fillMaxWidth()) {
+                    Text(if (first) "Erst mal frei trainieren" else "Zurück")
+                }
             }
             1 -> {
-                Label("02 / 03   ·   Woche")
-                Title("Deine Zeit")
+                Title("Wann passt es?")
                 Hint("Verfügbare Tage · Mehrfachauswahl")
                 Row(Modifier.horizontalScroll(rememberScrollState())) {
                     weekdays.forEachIndexed { i, w ->
@@ -141,7 +121,13 @@ fun GoalEditor(data: Snapshot, vm: GymViewModel, first: Boolean, close: () -> Un
                 Field("Minuten pro Woche · optional", budget, number = true) { budget = it }
                 if (profile.availableDays().size in 1 until weekly)
                     Hint("Weniger verfügbare Tage als Einheiten. Prüfe, ob dein Ziel passt.")
-                Primary("Weiter", budget.isEmpty() || budget.toIntOrNull() in 1..9999) { step++ }
+                Spacer(Modifier.weight(1f))
+                Primary(
+                    "Planvorschlag ansehen",
+                    budget.isEmpty() || budget.toIntOrNull() in 1..9999,
+                ) {
+                    step++
+                }
                 Action("Zeitplanung überspringen") {
                     profile = base
                     weekly = data.weeklyOn(now)
@@ -149,10 +135,35 @@ fun GoalEditor(data: Snapshot, vm: GymViewModel, first: Boolean, close: () -> Un
                     step++
                 }
             }
+            2 -> {
+                Title("Dein Trainingssplit")
+                if (data.plans.isEmpty()) {
+                    Hint("Wähle die Vorlage für deinen Alltag.")
+                    listOf("Ganzkörper", "Upper/Lower", "Push/Pull/Legs", "Individuell").forEach {
+                        name ->
+                        OptionRow(name, name == split) { split = name }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Primary("Vorschau öffnen") {
+                        create = proposal != null
+                        step = 3
+                    }
+                } else {
+                    Hint("Dein vorhandener Trainingsplan bleibt erhalten.")
+                    Spacer(Modifier.weight(1f))
+                    Primary("Etappe wählen") { step = 3 }
+                }
+                if (data.plans.isEmpty())
+                    TextButton({
+                        create = false
+                        step = 3
+                    }) {
+                        Text("Ohne neuen Plan weiter")
+                    }
+            }
             else -> {
-                Label("03 / 03   ·   Etappe")
                 Title("Dein Fokus")
-                Label(mode)
+                Label(if (fitness) "Kraft & Fitness" else mode)
                 Hint("Fokusübung · optional")
                 ExerciseChoice(
                     data,
@@ -172,6 +183,11 @@ fun GoalEditor(data: Snapshot, vm: GymViewModel, first: Boolean, close: () -> Un
                     Field("Körpergewicht heute · kg", weight, number = true) { weight = it }
                 if (mode == LOSE)
                     Field("Zielgewicht in kg · optional", target, number = true) { target = it }
+                if (split == "Individuell" && data.plans.isEmpty()) {
+                    Hint(
+                        "Deinen eigenen Split erstellst du nach der Zielwahl unter Training → Trainingspläne → Individuell."
+                    )
+                }
                 if (proposal != null) {
                     Panel {
                         Heading(proposal.plan.name)
@@ -223,7 +239,11 @@ fun Goals(data: Snapshot, vm: GymViewModel, close: () -> Unit) {
                 )
         }
         Label("Hauptziel")
-        Heading(phase?.mode ?: "Freies Training", 28)
+        Heading(
+            if (data.options.fitness && phase != null) "Kraft & Fitness"
+            else phase?.mode ?: "Freies Training",
+            28,
+        )
         phase?.let { p ->
             Label("Seit " + p.since.calendar().short())
             p.focus?.let { id ->
@@ -334,7 +354,7 @@ fun Weigh(data: Snapshot, vm: GymViewModel, close: () -> Unit) {
         }
     }
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
-    Sheet("Gewicht eintragen", close) {
+    Sheet("Gewicht erfassen", close) {
         Action(date.short()) {
             android.app
                 .DatePickerDialog(
@@ -354,18 +374,24 @@ fun Weigh(data: Snapshot, vm: GymViewModel, close: () -> Unit) {
                 }
                 .show()
         }
-        Title("Wiegen")
+
         androidx.compose.material3.OutlinedTextField(
             input,
             { input = it },
             Modifier.fillMaxWidth().focusRequester(focus),
             singleLine = true,
-            label = { Text("kg · bis 3 Nachkommastellen") },
+            label = { Text("Körpergewicht · kg") },
             keyboardOptions =
                 androidx.compose.foundation.text.KeyboardOptions(
                     keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal
                 ),
-            textStyle = LocalTextStyle.current.copy(fontSize = 40.sp),
+            textStyle =
+                LocalTextStyle.current.copy(
+                    fontSize = 40.sp,
+                    lineHeight = 48.sp,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    fontWeight = FontWeight.Bold,
+                ),
         )
         if (input.isNotEmpty() && value == null)
             Hint("Positive kg mit Komma oder Punkt eingeben. Maximal drei Nachkommastellen.")
@@ -439,4 +465,36 @@ fun WeightSummary(data: Snapshot, today: LocalDate) {
                 rows.size +
                 " Messtage"
         )
+}
+
+@Composable
+fun OptionRow(label: String, selected: Boolean, click: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth()
+            .background(if (selected) Raised else MaterialTheme.colorScheme.surface, rounded)
+            .border(1.dp, if (selected) Accent else Line, rounded)
+            .selectable(
+                selected,
+                role = androidx.compose.ui.semantics.Role.RadioButton,
+                onClick = click,
+            )
+            .heightIn(min = 68.dp)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected, null)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Heading(label, 17)
+            when (label) {
+                BUILD -> Hint("Kraft und Leistung entwickeln")
+                LOSE -> Hint("Gewichtstrend und Konstanz")
+                "Kraft & Fitness" -> Hint("Persönliche Leistung verbessern")
+                "Ganzkörper" -> Hint("Alle großen Muskelgruppen")
+                "Upper/Lower" -> Hint("Ober- und Unterkörper")
+                "Push/Pull/Legs" -> Hint("Drücken, Ziehen und Beine")
+                "Individuell" -> Hint("Eigene Zusammenstellung")
+            }
+        }
+    }
 }

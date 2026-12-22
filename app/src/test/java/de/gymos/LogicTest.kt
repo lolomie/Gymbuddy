@@ -250,7 +250,7 @@ class LogicTest {
                 }
             )
         assertEquals(old, decodeBackup(v2.toString()))
-        assertTrue(runCatching { decodeBackup(old.copy(version = 4).backup()) }.isFailure)
+        assertTrue(runCatching { decodeBackup(old.copy(version = 5).backup()) }.isFailure)
         val day = date.toEpochDay()
         val full =
             data.copy(

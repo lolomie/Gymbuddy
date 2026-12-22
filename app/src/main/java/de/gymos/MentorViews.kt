@@ -51,7 +51,7 @@ fun MentorCard(stats: Analysis, vm: GymViewModel, review: Review? = null) {
     val conflict =
         limited > 0 &&
             (limited < data.weeklyOn(stats.today) ||
-                data.days.any { it.weekday !in data.profile!!.availableDays() })
+                data.activeDays.any { it.weekday !in data.profile!!.availableDays() })
     var goals by remember { mutableStateOf(false) }
     var editor by remember { mutableStateOf<PlanDraft?>(null) }
     val missed = review?.missed
@@ -85,7 +85,7 @@ fun MentorCard(stats: Analysis, vm: GymViewModel, review: Review? = null) {
                 Heading(missed.name + " · " + weekdays[missed.weekday - 1])
                 Text(stringResource(R.string.missed))
                 Action("Termin prüfen") {
-                    data.days
+                    data.activeDays
                         .find { it.id == missed.dayId }
                         ?.let { day -> editor = data.edit(data.plans.first { it.id == day.plan }) }
                 }
@@ -110,10 +110,23 @@ fun TipBody(stats: Analysis, tip: Tip, vm: GymViewModel) {
     val valid =
         stats.tipFor(tip.exercise, source).key == tip.key &&
             data.compatibleDay(source, tip.exercise, prior.goal)
-    Heading(data.exercise(tip.exercise).label, 24)
-    Label("Zuletzt · " + prior.session.start.date(stats.zone).short())
-    if (prior.sets.isNotEmpty()) Text(prior.sets.joinToString { it.performance })
-    if (tip.kg != null && valid && decision == null) Label("Nächster Versuch")
+    Label(data.exercise(tip.exercise).label)
+    if (tip.kg != null && valid && decision == null) {
+        Heading(
+            tip.kg.fmt() +
+                " kg · " +
+                if (tip.reps.distinct().size == 1) "${tip.reps.size} × ${tip.reps.first()}"
+                else tip.reps.joinToString(" / "),
+            30,
+        )
+    }
+    if (prior.sets.isNotEmpty())
+        Panel {
+            Hint("Zuletzt · " + prior.session.start.date(stats.zone).short())
+            if (prior.complete)
+                Heading(prior.load!!.fmt() + " kg × " + prior.reps.joinToString(" / "), 20)
+            else Text(prior.sets.joinToString { it.performance })
+        }
     if (valid || decision?.resultSession != null) Text(stringResource(tip.reason.message))
     else Hint("Dieser Vergleich gehört zu einem früheren Stand.")
     if (decision != null && !decision.rejected) {
@@ -126,13 +139,15 @@ fun TipBody(stats: Analysis, tip: Tip, vm: GymViewModel) {
                     " kg · " +
                     decision.rows().joinToString(" / ")
             )
-    } else if (valid && tip.kg != null)
-        Text(tip.kg.fmt() + " kg · " + tip.reps.joinToString(" / "), color = Accent)
-    TextButton({ why = true }) {
-        Text(
-            if (valid && tip.kg != null && decision == null) "Warum? · Vorschlag prüfen"
-            else "Warum?  ›"
-        )
+    }
+    Route("Datengrundlage ansehen", "${tip.evidence.size} Einheiten · Vergleich und Reserve") {
+        why = true
+    }
+    if (valid && tip.kg != null && decision == null && data.live == null) {
+        Primary("Für nächste Einheit merken") {
+            vm.runAction { decide(tip, tip.kg, tip.reps, false) }
+        }
+        TextButton({ why = true }) { Text("Anpassen oder verwerfen") }
     }
     if (why)
         Sheet("Warum dieses Ziel?", { why = false }) {
@@ -276,20 +291,30 @@ fun TrialResults(stats: Analysis, session: WorkoutSession) {
 fun ReportLink(stats: Analysis, vm: GymViewModel, initial: LocalDate = stats.defaultReport()) {
     var show by remember { mutableStateOf(false) }
     var monday by remember(initial) { mutableStateOf(initial) }
-    if (stats.history.isEmpty() && stats.data.weights.isEmpty() && stats.data.days.isEmpty()) return
-    Action("Wochenrückblick öffnen") { show = true }
+    if (stats.history.isEmpty() && stats.data.weights.isEmpty() && stats.data.activeDays.isEmpty())
+        return
+    Route(
+        "Wochenrückblick",
+        stats.count.toString() + " / " + stats.data.weeklyOn(stats.today) + " Einheiten",
+    ) {
+        show = true
+    }
     LaunchedEffect(stats.data.live?.id) { if (stats.data.live != null) show = false }
     if (show)
         Sheet("Wochenrückblick", { show = false }) {
             val review = remember(stats, monday) { stats.review(monday) }
-            Title("Woche")
+            if (stats.data.live == null) NextWeek(stats, vm)
             Label(
                 (if (review.from != monday) "Seit deinem Start · " else "") +
                     review.from.short() +
                     " – " +
                     review.until.minusDays(1).short()
             )
-            Heading("${review.sessions.size} von " + (review.goal?.toString() ?: "?"), 40)
+            Heading(review.sessions.size.toString() + (review.goal?.let { " von $it" } ?: ""), 40)
+            Hint(
+                if (review.sessions.size == 1) "Einheit abgeschlossen"
+                else "Einheiten abgeschlossen"
+            )
             review.goal?.let { Track(review.sessions.size.toFloat() / it) }
             val highlights = stats.records.filter { it.effort.session in review.sessions }
             if (highlights.isNotEmpty()) {
@@ -305,11 +330,10 @@ fun ReportLink(stats: Analysis, vm: GymViewModel, initial: LocalDate = stats.def
                 if (firstHit?.session in review.sessions)
                     Heading("Etappenziel erreicht · " + stats.data.exercise(id).name)
             }
-            Hint(if (review.goal == null) "Wochenziel unbekannt" else "Einheiten abgeschlossen")
             Text("${review.sessions.map{it.start.date(stats.zone)}.distinct().size} Trainingstage")
-            review.planned?.let {
-                Text("${review.matched} von ${it.size} geplanten Terminen getroffen")
-            }
+            review.planned
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { Text("${review.matched} von ${it.size} geplanten Terminen getroffen") }
             val duration = review.sessions.sumOf { it.end!! - it.start } / 60000
             Text(
                 "$duration Minuten · " +
@@ -385,7 +409,7 @@ fun ReportLink(stats: Analysis, vm: GymViewModel, initial: LocalDate = stats.def
                     }
                 }
             }
-            if (monday == stats.defaultReport() && stats.data.days.isNotEmpty()) {
+            if (monday == stats.defaultReport() && stats.data.activeDays.isNotEmpty()) {
                 var time by remember { mutableStateOf(false) }
                 Action("Nächste Woche planen") { time = true }
                 if (time)

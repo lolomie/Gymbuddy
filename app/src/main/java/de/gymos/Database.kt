@@ -26,7 +26,7 @@ import kotlinx.coroutines.flow.map
             Schedule::class,
             Decision::class,
         ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class GymDatabase : RoomDatabase() {
@@ -86,8 +86,19 @@ val migration23 =
         }
     }
 
+val migration34 = object : Migration(3,4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE WorkoutSession ADD COLUMN timerId TEXT")
+        db.execSQL("ALTER TABLE WorkoutSession ADD COLUMN timerStart INTEGER")
+        db.execSQL("ALTER TABLE NotificationSettings ADD COLUMN extra TEXT")
+        db.execSQL("ALTER TABLE WorkoutPlan ADD COLUMN enabled INTEGER")
+        db.execSQL("ALTER TABLE WorkoutPlanDay ADD COLUMN minute INTEGER")
+    }
+}
+
 @Dao
 abstract class GymDao {
+    @Query("SELECT * FROM WorkoutSession WHERE active=1 LIMIT 1") abstract suspend fun liveSession(): WorkoutSession?
     @Query("SELECT * FROM Profile") abstract suspend fun profiles(): List<Profile>
 
     @Upsert abstract suspend fun save(row: Profile)
@@ -211,6 +222,7 @@ abstract class GymDao {
     @Delete abstract suspend fun delete(row: WorkoutSessionExercise)
 
     @Delete abstract suspend fun delete(row: WorkoutSet)
+    @Delete abstract suspend fun delete(row: Decision)
 
     @Query("DELETE FROM WorkoutPlanDay WHERE `plan` = :id")
     abstract suspend fun clearDays(id: String)

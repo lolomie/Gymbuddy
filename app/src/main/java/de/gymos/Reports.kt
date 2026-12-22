@@ -9,7 +9,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
 import java.time.*
@@ -19,7 +18,7 @@ import java.util.Locale
 data class Point(val label: String, val y: Double, val info: String)
 
 @Composable
-fun Chart(title: String, unit: String, points: List<Point>) {
+fun Chart(title: String, unit: String, points: List<Point>, compact: Boolean = false) {
     if (points.isEmpty()) {
         Hint(
             when {
@@ -35,9 +34,20 @@ fun Chart(title: String, unit: String, points: List<Point>) {
         Label(title)
         var index by remember(points) { mutableIntStateOf(points.lastIndex) }
         val point = points[index]
-        val max = points.maxOf { it.y }.coerceAtLeast(.01)
-        Heading(point.y.fmt() + " " + unit, 34)
-        Hint(point.label)
+        val high = points.maxOf { it.y }
+        val low = points.minOf { it.y }
+        val margin = maxOf(.5, (high - low) * .15)
+        val floor = (low - margin).coerceAtLeast(0.0)
+        val range = high + margin - floor
+        var tapped by remember(points) { mutableStateOf(false) }
+        Text(
+            point.y.fmt() + " " + unit,
+            fontSize = 36.sp,
+            lineHeight = 40.sp,
+            color = Accent,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.Black,
+        )
+        if (!compact || tapped) Hint(point.label)
         val accent = Accent
         val muted = Muted
         val scroll = rememberLazyListState()
@@ -45,31 +55,45 @@ fun Chart(title: String, unit: String, points: List<Point>) {
         LazyRow(Modifier.fillMaxWidth(), state = scroll) {
             itemsIndexed(points) { i, p ->
                 Column(
-                    Modifier.width(88.dp).clickable { index = i },
+                    Modifier.width(88.dp).clickable {
+                        index = i
+                        tapped = true
+                    },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Canvas(Modifier.height(95.dp).fillMaxWidth()) {
                         val bottom = size.height - 10.dp.toPx()
                         val x = size.width / 2
-                        val y = bottom - (bottom - 10.dp.toPx()) * (p.y / max).toFloat()
+                        val y = bottom - (bottom - 10.dp.toPx()) * ((p.y - floor) / range).toFloat()
                         drawLine(
                             muted.copy(alpha = .3f),
                             Offset(0f, bottom),
                             Offset(size.width, bottom),
                         )
-                        drawLine(
-                            if (index == i) accent else accent.copy(alpha = .68f),
-                            Offset(x, bottom),
-                            Offset(x, y),
-                            14.dp.toPx(),
-                            StrokeCap.Round,
-                        )
-                        drawCircle(accent, 5.dp.toPx(), Offset(x, y))
+                        fun yAt(j: Int) =
+                            bottom -
+                                (bottom - 10.dp.toPx()) * ((points[j].y - floor) / range).toFloat()
+                        if (i > 0)
+                            drawLine(
+                                accent,
+                                Offset(0f, (y + yAt(i - 1)) / 2),
+                                Offset(x, y),
+                                2.dp.toPx(),
+                            )
+                        if (i < points.lastIndex)
+                            drawLine(
+                                accent,
+                                Offset(x, y),
+                                Offset(size.width, (y + yAt(i + 1)) / 2),
+                                2.dp.toPx(),
+                            )
+                        drawCircle(accent, (if (index == i) 5 else 3).dp.toPx(), Offset(x, y))
                     }
                     Text(p.label, fontSize = 12.sp, textAlign = TextAlign.Center)
                 }
             }
         }
+        if (compact && !tapped) return@Panel
         Hint(point.info)
         var table by remember { mutableStateOf(false) }
         TextButton({ table = !table }) {
@@ -103,6 +127,78 @@ fun ExerciseChoice(data: Snapshot, ids: List<String>, current: String?, change: 
 
 @Composable
 fun Progress(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit) {
+    val d = stats.data
+    var panel by remember { mutableStateOf("") }
+    var period by remember { mutableStateOf("30 T") }
+    val id =
+        d.phase?.focus?.takeIf { focus -> stats.efforts.any { it.exercise == focus } }
+            ?: stats.efforts.lastOrNull()?.exercise
+    val weight = d.phase?.mode == LOSE && d.profile?.showWeight == true && d.weights.isNotEmpty()
+    if (id == null && !weight) {
+        Heading("Hier beginnt dein Trend.", 25)
+        Hint(
+            "Schließe ein Training mit Arbeitssätzen ab. Mit vergleichbaren Einheiten wird deine Entwicklung sichtbar."
+        )
+        Primary(if (d.live == null) "Training starten" else "Training fortsetzen") { go(1) }
+    } else {
+        Hint(if (weight) "Gewichtstrend" else "Kraftentwicklung")
+        Choices(listOf("7 T", "30 T", "90 T", "365 T", "Alle"), period) { period = it }
+        val from = stats.today.minusDays((period.substringBefore(" ").toLongOrNull() ?: 100000) - 1)
+        if (weight)
+            Chart(
+                "Körpergewicht",
+                "kg",
+                d.weights
+                    .sortedBy { it.day }
+                    .filter { it.day >= from.toEpochDay() }
+                    .map { Point(it.day.calendar().short(), it.grams / 1000.0, "Gemessen") },
+                compact = true,
+            )
+        else if (id != null)
+            Chart(
+                d.exercise(id).label + " · Max. Last",
+                "kg",
+                stats.efforts
+                    .filter { it.exercise == id && it.day >= from }
+                    .map {
+                        Point(it.day.short(), it.max, it.work.joinToString { s -> s.performance })
+                    },
+                compact = true,
+            )
+        val week = stats.efforts.filter { it.day.monday() == stats.week }
+        if (week.isNotEmpty())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Panel(Modifier.weight(1f)) {
+                    Heading(stats.volume(stats.week).tonnes())
+                    Hint("Diese Woche")
+                }
+                Panel(Modifier.weight(1f)) {
+                    Heading(week.sumOf { it.work.size }.toString())
+                    Hint("Arbeitssätze")
+                }
+            }
+    }
+    Column {
+        if (id != null)
+            Route("Übungsentwicklung", "Last, Schätzwerte und Rekorde") {
+                panel = "Übungsentwicklung"
+            }
+        if (id != null || d.activeDays.isNotEmpty())
+            Route("Muskelgruppen", "Diese Woche · bestätigt und geplant") {
+                panel = "Muskelgruppen"
+            }
+        Route("Verlauf", "Alle abgeschlossenen Einheiten") { go(3) }
+        if (d.profile?.showWeight == true)
+            Route("Gewicht erfassen") { vm.destination.value = "gymos.weight" }
+    }
+    when (panel) {
+        "Muskelgruppen" -> MuscleMap(stats) { panel = "" }
+        "Übungsentwicklung" -> Sheet(panel, { panel = "" }) { Analytics(stats, vm, go) }
+    }
+}
+
+@Composable
+fun Analytics(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit) {
 
     val ids = stats.efforts.asReversed().map { it.exercise }.distinct()
     var goals by remember { mutableStateOf(false) }

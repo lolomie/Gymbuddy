@@ -23,9 +23,9 @@ def create(version):
 
 code = Path("app/src/main/java/de/gymos/Database.kt").read_text()
 migration = re.findall(r'db\.execSQL\(\s*"([^"]+)"', code)
-assert len(migration) == 7
-reference = create(3)
-for original in (1, 2):
+assert len(migration) == 12
+reference = create(4)
+for original in (1, 2, 3):
     db = create(original)
     db.execute("INSERT INTO UserGoal (weekly,id) VALUES (4,1)")
     db.execute("INSERT INTO WorkoutSession (id,name,start,note,pause,active) VALUES ('s','Ganzkörper',1,'Test',123456,1)")
@@ -36,9 +36,9 @@ for original in (1, 2):
     db.execute("INSERT INTO WorkoutSessionExercise VALUES ('s','bench',0,0,'m',3,8,10,90,2.5)")
     db.execute("INSERT INTO WorkoutSet VALUES ('m',0,60,10,1,'Arbeit',1,'a')")
     with db:
-        for statement in migration[original-1:]:
+        for statement in migration[{1:0,2:1,3:7}[original]:]:
             db.execute(statement)
-    for item in tables(3):
+    for item in tables(4):
         name = item["tableName"]
         def shape(con):
             return {r[1:4] + (r[5],) for r in con.execute(f"PRAGMA table_info({name})")}
@@ -60,4 +60,4 @@ for original in (1, 2):
         raise AssertionError("duplicate accepted")
     assert not db.execute("PRAGMA foreign_key_check").fetchall()
     assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-    print(f"v{original} to v3 passed. {len(tables(3))} tables, retention, integrity and uniqueness.")
+    print(f"v{original} to v4 passed. {len(tables(4))} tables, retention, integrity and uniqueness.")

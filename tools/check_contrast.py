@@ -20,7 +20,7 @@ folder = Path("app/src/main/java/de/gymos")
 source = (folder / "Shell.kt").read_text() + (folder / "Scenarios.kt").read_text()
 groups = [
     ("Coach", ["17210F", "263317"], ["D8F872"], 7),
-    ("Dark", ["F2F5EF", "B5BFB4", "D8F872", "A8B8FF"], ["101310", "1C211D", "263326"], 4.5),
+    ("Dark", ["F2F5EF", "B5BFB4", "D8F872", "A8B8FF"], ["101310", "1C221C", "263025"], 4.5),
     ("Light", ["162012", "4F5D4D", "3B5C09", "334594"], ["F5F7F1", "FFFFFF", "E6EDDD"], 4.5),
 ]
 for name, text, backgrounds, threshold in groups:

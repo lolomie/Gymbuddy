@@ -8,6 +8,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -24,7 +25,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import java.time.*
-import java.util.Locale
 
 val Lime = Color(0xFFD8F872)
 val OnLime = Color(0xFF17210F)
@@ -41,14 +41,14 @@ val Line
     @Composable get() = MaterialTheme.colorScheme.outlineVariant
 val grid = 8.dp
 val gutter = grid * 2
-val rounded = RoundedCornerShape(24.dp)
-val coachShape = RoundedCornerShape(28.dp, 28.dp, 28.dp, 6.dp)
+val rounded = RoundedCornerShape(18.dp)
+val coachShape = rounded
 val weekdays = listOf("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
 
 @Composable
 fun GymTheme(light: Boolean, content: @Composable () -> Unit) {
-    val surface = if (light) Color.White else Color(0xFF1C211D)
-    val raised = if (light) Color(0xFFE6EDDD) else Color(0xFF263326)
+    val surface = if (light) Color.White else Color(0xFF1C221C)
+    val raised = if (light) Color(0xFFE6EDDD) else Color(0xFF263025)
     val background = if (light) Color(0xFFF5F7F1) else Ink
     val fg = if (light) Color(0xFF162012) else White
     val muted = if (light) Color(0xFF4F5D4D) else Color(0xFFB5BFB4)
@@ -110,13 +110,12 @@ fun GymTheme(light: Boolean, content: @Composable () -> Unit) {
 
 @Composable
 fun Title(text: String) {
-    val size = if (text.length > 9) 34 else 40
+    val size = 32
     Text(
-        text.uppercase(Locale.GERMAN) + ".",
+        text,
         fontSize = size.sp,
         lineHeight = (size + 4).sp,
         fontWeight = FontWeight.Black,
-        fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
         letterSpacing = (-1.5).sp,
         modifier = Modifier.padding(end = 4.dp).semantics { heading() },
     )
@@ -127,25 +126,46 @@ fun Track(value: Float) {
     val fraction by
         androidx.compose.animation.core.animateFloatAsState(
             value.coerceIn(0f, 1f),
+            animationSpec =
+                if (LocalMotion.current) androidx.compose.animation.core.spring()
+                else androidx.compose.animation.core.snap(),
             label = "Fortschritt",
         )
     val color = Accent
     val base = Line
-    Canvas(Modifier.fillMaxWidth().height(10.dp).progressSemantics(fraction)) {
-        val w = size.width / 28
-        repeat(28) { i ->
-            drawRoundRect(
-                if (i + 0.5f <= fraction * 28) color else base,
-                androidx.compose.ui.geometry.Offset(i * w, 0f),
-                androidx.compose.ui.geometry.Size(w * .78f, size.height),
-                androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()),
-            )
-        }
+    Canvas(Modifier.fillMaxWidth().height(5.dp).progressSemantics(fraction)) {
+        drawRoundRect(base, cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height))
+        drawRoundRect(
+            color,
+            size = size.copy(width = size.width * fraction),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height),
+        )
     }
 }
 
 @Composable
 fun Route(text: String, detail: String? = null, click: () -> Unit) {
+    val glyph =
+        when (text) {
+            "Übungsbibliothek" -> Icons.Default.Search
+            "KI-Plan importieren",
+            "KI-Anleitung" -> Icons.Default.Add
+            "Verlauf",
+            "Wochenrückblick",
+            "Woche ansehen" -> Icons.Default.DateRange
+            "Zielpfad",
+            "Nächste Woche" -> Icons.Default.Star
+            "Profil & Ziele" -> Icons.Default.Person
+            "Darstellung" -> Icons.Default.Settings
+            "Erinnerungen" -> Icons.Default.Notifications
+            "Satzpause" -> Icons.Default.Info
+            "Meine Apps",
+            "Muskelgruppen" -> Icons.Default.Favorite
+            "Datenschutz & Dateien" -> Icons.Default.Lock
+            "Trainingspläne",
+            "Übungsentwicklung" -> Icons.AutoMirrored.Filled.List
+            else -> null
+        }
     Row(
         Modifier.fillMaxWidth()
             .clickable(onClick = click)
@@ -153,6 +173,15 @@ fun Route(text: String, detail: String? = null, click: () -> Unit) {
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (glyph != null) {
+            Box(
+                Modifier.size(38.dp).background(Raised, RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(glyph, null, tint = Accent, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+        }
         Column(Modifier.weight(1f)) {
             Text(text, fontWeight = FontWeight.Bold)
             detail?.let { Hint(it) }
@@ -173,7 +202,7 @@ fun Heading(text: String, size: Int = 20) {
     )
 }
 
-@Composable fun Hint(text: String) = Text(text, color = Muted, fontSize = 15.sp, lineHeight = 20.sp)
+@Composable fun Hint(text: String) = Text(text, color = Muted, fontSize = 14.sp, lineHeight = 19.sp)
 
 @Composable
 fun Panel(modifier: Modifier = Modifier, body: @Composable ColumnScope.() -> Unit) {
@@ -192,7 +221,7 @@ fun Primary(text: String, enabled: Boolean = true, play: Boolean = false, action
         action,
         Modifier.fillMaxWidth().heightIn(min = 56.dp),
         enabled = enabled,
-        shape = RoundedCornerShape(50),
+        shape = RoundedCornerShape(14.dp),
         colors = ButtonDefaults.buttonColors(containerColor = Lime, contentColor = OnLime),
     ) {
         if (play) Icon(Icons.Default.PlayArrow, null, Modifier.padding(end = 6.dp))
@@ -210,7 +239,7 @@ fun Action(text: String, action: () -> Unit) {
     OutlinedButton(
         action,
         Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        shape = RoundedCornerShape(50),
+        shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
     ) {
         Text(text, fontWeight = FontWeight.SemiBold)
@@ -222,20 +251,25 @@ fun Confirm(label: String, question: String, action: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     TextButton({ open = true }) { Text(label, color = MaterialTheme.colorScheme.error) }
     if (open)
-        AlertDialog(
-            onDismissRequest = { open = false },
-            title = { Label("Bitte bestätigen") },
-            text = { Text(question, fontSize = 16.sp, lineHeight = 24.sp) },
-            dismissButton = { TextButton({ open = false }) { Text("Abbrechen") } },
-            confirmButton = {
-                TextButton({
+        Drawer(label + "?", { open = false }) {
+            Text(question)
+            Button(
+                {
                     open = false
                     action()
-                }) {
-                    Text(label)
-                }
-            },
-        )
+                },
+                Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors =
+                    ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+            ) {
+                Text(label)
+            }
+            TextButton({ open = false }, Modifier.fillMaxWidth()) { Text("Abbrechen") }
+        }
 }
 
 @Composable
@@ -285,7 +319,7 @@ fun Choices(items: List<String>, current: String, change: (String) -> Unit) {
                 { change(label) },
                 label = { Text(label, fontWeight = FontWeight.Bold) },
                 modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
-                shape = RoundedCornerShape(50),
+                shape = RoundedCornerShape(14.dp),
                 colors =
                     FilterChipDefaults.filterChipColors(
                         selectedContainerColor = Accent,
@@ -308,21 +342,25 @@ fun Sheet(title: String, close: () -> Unit, body: @Composable ColumnScope.() -> 
                         .padding(horizontal = gutter)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            painterResource(R.drawable.mark),
-                            null,
-                            tint = Accent,
-                            modifier = Modifier.size(32.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Box(Modifier.weight(1f)) { Heading(title, 22) }
-                        IconButton(close) { Icon(Icons.Default.Close, "Schließen") }
+                        IconButton(close) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                "Zurück",
+                                Modifier.graphicsLayer { rotationZ = 180f },
+                            )
+                        }
+                        Heading(title, 19)
                     }
-                    Column(
-                        Modifier.verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        content = body,
-                    )
+                    BoxWithConstraints(Modifier.fillMaxSize()) {
+                        Column(
+                            Modifier.fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                                .heightIn(min = maxHeight)
+                                .padding(vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            content = body,
+                        )
+                    }
                 }
             }
         }
@@ -357,6 +395,26 @@ fun GymScreen(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit) {
         page = it
     }
     LaunchedEffect(data.live?.id) { if (data.live != null) go(1) }
+    val destination by vm.destination.collectAsState()
+    var calendar by rememberSaveable { mutableStateOf(false) }
+    var weight by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(destination) {
+        when (destination) {
+            "gymos.calendar" -> {
+                settings = false
+                calendar = true
+            }
+            "gymos.weight" -> weight = true
+            "gymos.resume" -> go(1)
+            "gymos.start" -> {
+                go(1)
+                if (data.live == null) vm.runAction { start(stats.next?.second) }
+            }
+        }
+        vm.destination.value = ""
+    }
+    if (calendar) CalendarWeek(stats, vm) { calendar = false }
+    if (weight) Weigh(data, vm) { weight = false }
     BackHandler(page != 0 || detail != null) {
         when {
             detail != null -> detail = null
@@ -364,90 +422,92 @@ fun GymScreen(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit) {
             else -> go(0)
         }
     }
+    val training = page == 1 && data.live != null
     Scaffold(
         bottomBar = {
-            Surface(color = MaterialTheme.colorScheme.surface) {
-                Column(Modifier.navigationBarsPadding()) {
-                    HorizontalDivider(color = Line)
-                    if (data.live != null && page != 1) {
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .background(Raised)
-                                .clickable { go(1) }
-                                .padding(horizontal = 16.dp)
-                                .heightIn(min = 48.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Default.PlayArrow, null, tint = Accent)
-                            Text(
-                                "Training fortsetzen",
-                                Modifier.weight(1f),
-                                color = Accent,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
-                    Row(
-                        Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        labels.forEachIndexed { i, name ->
-                            val active = i == page
-                            val tint = if (active) Accent else Muted
-                            Column(
-                                Modifier.weight(if (i == 3) 1.3f else 1f)
-                                    .selectable(active, role = Role.Tab) {
-                                        detail = null
-                                        history = false
-                                        page = i
-                                    }
-                                    .heightIn(min = 56.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
+            if (detail == null)
+                Surface(color = MaterialTheme.colorScheme.surface) {
+                    Column(Modifier.navigationBarsPadding()) {
+                        HorizontalDivider(color = Line)
+                        if (data.live != null && page !in 0..1) {
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .background(Raised)
+                                    .clickable { go(1) }
+                                    .padding(horizontal = 16.dp)
+                                    .heightIn(min = 48.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Box(
-                                    Modifier.size(52.dp, 32.dp)
-                                        .background(
-                                            if (active) Raised else Color.Transparent,
-                                            RoundedCornerShape(50),
-                                        ),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    when (i) {
-                                        0 -> Icon(Icons.Default.Home, null, tint = tint)
-                                        1 ->
-                                            Icon(
-                                                painterResource(R.drawable.weight),
-                                                null,
-                                                tint = tint,
-                                            )
-                                        2 ->
-                                            Icon(
-                                                painterResource(R.drawable.mark),
-                                                null,
-                                                tint = tint,
-                                                modifier = Modifier.size(32.dp),
-                                            )
-                                        else ->
-                                            Icon(
-                                                painterResource(R.drawable.trend),
-                                                null,
-                                                tint = tint,
-                                            )
-                                    }
-                                }
+                                Icon(Icons.Default.PlayArrow, null, tint = Accent)
                                 Text(
-                                    name,
-                                    fontSize = 12.sp,
-                                    lineHeight = 15.sp,
+                                    "Training fortsetzen",
+                                    Modifier.weight(1f),
+                                    color = Accent,
                                     fontWeight = FontWeight.Bold,
-                                    color = tint,
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                 )
+                            }
+                        }
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            labels.forEachIndexed { i, name ->
+                                val active = i == page
+                                val tint = if (active) Accent else Muted
+                                Column(
+                                    Modifier.weight(if (i == 3) 1.3f else 1f)
+                                        .selectable(active, role = Role.Tab) {
+                                            detail = null
+                                            history = false
+                                            page = i
+                                        }
+                                        .heightIn(min = 56.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Box(
+                                        Modifier.size(52.dp, 32.dp)
+                                            .background(
+                                                if (active) Raised else Color.Transparent,
+                                                RoundedCornerShape(14.dp),
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        when (i) {
+                                            0 -> Icon(Icons.Default.Home, null, tint = tint)
+                                            1 ->
+                                                Icon(
+                                                    painterResource(R.drawable.weight),
+                                                    null,
+                                                    tint = tint,
+                                                )
+                                            2 ->
+                                                Icon(
+                                                    painterResource(R.drawable.mark),
+                                                    null,
+                                                    tint = tint,
+                                                    modifier = Modifier.size(32.dp),
+                                                )
+                                            else ->
+                                                Icon(
+                                                    painterResource(R.drawable.trend),
+                                                    null,
+                                                    tint = tint,
+                                                )
+                                        }
+                                    }
+                                    Text(
+                                        name,
+                                        fontSize = 12.sp,
+                                        lineHeight = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = tint,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                    )
+                                }
                             }
                         }
                     }
                 }
-            }
         }
     ) { insets ->
         Box(
@@ -455,30 +515,32 @@ fun GymScreen(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit) {
             contentAlignment = Alignment.TopCenter,
         ) {
             Column(Modifier.widthIn(max = 660.dp).fillMaxWidth().padding(horizontal = gutter)) {
-                Row(
-                    Modifier.heightIn(min = 56.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        painterResource(R.drawable.mark),
-                        null,
-                        Modifier.size(36.dp),
-                        tint = Accent,
-                    )
-                    Box(Modifier.weight(1f)) { Heading("GYM.OS", 19) }
-                    IconButton({ goals = true }) { Icon(Icons.Default.Person, "Profil und Ziele") }
-                    IconButton({ settings = true }) {
-                        Icon(Icons.Default.Settings, "Einstellungen")
+                if (!training && detail == null)
+                    Row(
+                        Modifier.heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            painterResource(R.drawable.mark),
+                            null,
+                            Modifier.size(36.dp),
+                            tint = Accent,
+                        )
+                        Box(Modifier.weight(1f)) { Heading("GYM.OS", 19) }
+
+                        IconButton({ settings = true }) {
+                            Icon(painterResource(R.drawable.sliders), "Einstellungen")
+                        }
                     }
-                }
+                if (!training && page != 0) data.live?.let { Clock(it, vm, page == 1) { go(1) } }
                 key(page, detail, data.live?.id, history) {
                     val session =
                         if (page == 1) data.live else stats.history.find { it.id == detail }
-                    if (session != null && session.end == null) Clock(session, vm)
+
                     Column(
                         Modifier.verticalScroll(rememberScrollState())
                             .padding(top = 8.dp, bottom = 32.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (training) 8.dp else 12.dp),
                     ) {
                         if (session != null)
                             Workout(stats, session, vm, go) {
@@ -495,13 +557,8 @@ fun GymScreen(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit) {
                                 1 -> Plans(stats, vm)
                                 2 -> Coach(stats, vm, go)
                                 3 -> {
-                                    Title("Fortschritt")
-                                    Choices(
-                                        listOf("Analyse", "Verlauf"),
-                                        if (history) "Verlauf" else "Analyse",
-                                    ) {
-                                        history = it == "Verlauf"
-                                    }
+                                    if (!history) Title("Fortschritt")
+                                    else TextButton({ history = false }) { Text("‹   Verlauf") }
                                     if (history) History(stats, vm, go) { detail = it }
                                     else Progress(stats, vm, go)
                                 }
@@ -512,6 +569,13 @@ fun GymScreen(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit) {
         }
     }
     if (data.profile?.setup == "new" && data.live == null) GoalEditor(data, vm, true) {}
+    val incoming by vm.incoming.collectAsState()
+    incoming?.let {
+        ImportSheet(data, vm, it) {
+            vm.incoming.value = null
+            if (data.live == null && sharedPlaylist(it) == null) go(1)
+        }
+    }
     if (settings) Settings(data, vm, exportBackup) { settings = false }
     if (goals) Goals(data, vm) { goals = false }
 }
@@ -522,5 +586,30 @@ fun Records(stats: Analysis, records: List<Record>) {
     records.forEach { r ->
         Text(stats.data.exercise(r.effort.exercise).label + " · " + r.value, color = Accent)
         Hint(r.title + " · " + r.effort.day.short())
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun Drawer(title: String, close: () -> Unit, body: @Composable ColumnScope.() -> Unit) {
+    ModalBottomSheet(
+        onDismissRequest = close,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+    ) {
+        Column(
+            Modifier.fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(start = gutter, end = gutter, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { Heading(title, 22) }
+                IconButton(close) { Icon(Icons.Default.Close, "Schließen") }
+            }
+            body()
+        }
     }
 }

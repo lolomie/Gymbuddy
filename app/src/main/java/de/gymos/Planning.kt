@@ -24,6 +24,19 @@ fun Plans(stats: Analysis, vm: GymViewModel) {
     var edit by remember { mutableStateOf<PlanDraft?>(null) }
     var catalogOpen by remember { mutableStateOf(false) }
     Title("Training")
+    data.plans.firstOrNull { it.enabled != false }?.let { Hint(it.name) }
+    var manage by remember { mutableStateOf(false) }
+    var prep by remember { mutableStateOf(false) }
+    var sharing by remember { mutableStateOf<WorkoutPlan?>(null) }
+    sharing?.let { plan ->
+        Sheet("Plan teilen", { sharing = null }) {
+            val json =
+                transferJson.encodeToString(PlanFile.serializer(), data.edit(plan).file(data))
+            Hint(plan.name + " · Nur Plan und Übungsnamen, ohne Verlauf, Notizen und Messwerte.")
+            if (runCatching { parsePlan(json) }.isSuccess) JsonActions(json, vm)
+            else Hint("Bitte Namen, doppelte Übungen und die Grenzen des Austauschformats prüfen.")
+        }
+    }
     if (data.plans.isEmpty()) {
         Image(
             androidx.compose.ui.res.painterResource(R.drawable.training),
@@ -36,85 +49,191 @@ fun Plans(stats: Analysis, vm: GymViewModel) {
         Panel {
             Label(weekdays[day.weekday - 1] + " · Nächster Termin")
             Heading(day.name, 26)
-            data.targetsOf(day.id).forEach { item ->
-                Text(
-                    data.exercise(item.exercise).name +
-                        " · " +
-                        item.goal.run { "$count × $low–$high" }
-                )
-            }
+            val items = data.targetsOf(day.id)
+            Hint("${items.size} Übungen · ca. ${items.sumOf{it.goal.minutes()}} Min.")
             Primary("Training starten") { vm.runAction { start(day) } }
-            ShortVersion(TimeSlot(day, data.targetsOf(day.id), emptyList()), stats, vm, {})
+            TextButton({ prep = true }) { Text("Check-in · Heute weniger Zeit?") }
         }
+        if (prep) Preparation(stats, day, vm) { prep = false }
     }
-    Primary("Freies Training starten", play = true) { vm.runAction { start() } }
-    data.plans.forEach { plan ->
-        Panel {
-            Heading(plan.name)
-            data.days
-                .filter { it.plan == plan.id }
-                .sortedBy { it.weekday }
-                .forEach { day ->
-                    Action(weekdays[day.weekday - 1] + " · " + day.name + " starten") {
-                        vm.runAction { start(day) }
+    data.activeDays
+        .sortedBy { it.weekday }
+        .filter { it != stats.next?.second }
+        .forEach { d ->
+            Route(
+                d.name,
+                weekdays[d.weekday - 1] + " · " + data.targetsOf(d.id).size + " Übungen",
+            ) {
+                vm.runAction { start(d) }
+            }
+        }
+
+    Route("Übungsbibliothek") { catalogOpen = true }
+    Route("KI-Plan importieren", "Datei, Text oder Teilen") { vm.incoming.value = "" }
+    Route("Trainingspläne", "Bearbeiten und Vorlagen") { manage = true }
+    if (stats.next == null) Primary("Freies Training starten") { vm.runAction { start() } }
+    else
+        TextButton({ vm.runAction { start() } }, Modifier.fillMaxWidth()) {
+            Text("Freies Training starten")
+        }
+    if (manage)
+        Sheet("Trainingspläne", { manage = false }) {
+            data.plans.forEach { plan ->
+                Panel {
+                    Heading(plan.name)
+                    Toggle("Im Wochenplan", plan.enabled != false) { on ->
+                        vm.runAction { plan(data.edit(plan.copy(enabled = on))) }
+                    }
+                    Action("Plan exportieren") { sharing = plan }
+                    data.days
+                        .filter { it.plan == plan.id }
+                        .sortedBy { it.weekday }
+                        .forEach { day ->
+                            Action(weekdays[day.weekday - 1] + " · " + day.name + " starten") {
+                                vm.runAction { start(day) }
+                            }
+                        }
+                    Row(Modifier.horizontalScroll(rememberScrollState())) {
+                        TextButton({ edit = data.edit(plan) }) { Text("Bearbeiten") }
+                        TextButton({ edit = data.edit(plan).duplicate() }) { Text("Duplizieren") }
+                        Confirm("Löschen", "Plan löschen? Deine Trainings bleiben erhalten.") {
+                            vm.runAction { removePlan(plan) }
+                        }
                     }
                 }
-            Row(Modifier.horizontalScroll(rememberScrollState())) {
-                TextButton({ edit = data.edit(plan) }) { Text("Bearbeiten") }
-                TextButton({ edit = data.edit(plan).duplicate() }) { Text("Duplizieren") }
-                Confirm("Löschen", "Plan löschen? Deine Trainings bleiben erhalten.") {
-                    vm.runAction { removePlan(plan) }
+            }
+            Label("Neuer Plan")
+            Heading("Vorlagen", 28)
+            templates.forEach { (name, days) ->
+                Route(
+                    name,
+                    if (name == "Individuell") "Eigener Split"
+                    else days.joinToString(" · ") { it.first },
+                ) {
+                    edit = draft(name)
                 }
             }
         }
-    }
-    Label("Neuer Plan")
-    Heading("Vorlagen", 28)
-    templates.forEach { (name, days) ->
-        Route(
-            name,
-            if (name == "Individuell") "Eigener Split" else days.joinToString(" · ") { it.first },
-        ) {
-            edit = draft(name)
-        }
-    }
-    Action("Übungsbibliothek · ${data.exercises.size}") { catalogOpen = true }
-    if (catalogOpen) Picker(data, vm, { catalogOpen = false }, null)
+    if (catalogOpen) Picker(data, vm, { catalogOpen = false }, select = null)
     edit?.let { PlanEditor(it, data, vm) { edit = null } }
 }
 
 @Composable
-fun Picker(data: Snapshot, vm: GymViewModel, close: () -> Unit, select: ((Exercise) -> Unit)?) {
+fun Picker(
+    data: Snapshot,
+    vm: GymViewModel,
+    close: () -> Unit,
+    readOnly: Boolean = false,
+    select: ((Exercise) -> Unit)?,
+) {
     var search by remember { mutableStateOf("") }
     var muscle by remember { mutableStateOf("Alle") }
     var selected by remember { mutableStateOf<Exercise?>(null) }
-    Sheet("Übungen", close) {
-        Title("Bibliothek")
-        Field("Übung oder Gerät suchen", search) { search = it }
-        Choices(listOf("Alle") + muscles, muscle) { muscle = it }
-        Action("+ Eigene Übung") { selected = Exercise(search, muscles.first(), gearTypes.first()) }
-        val matches =
-            data.exercises.filter {
-                (muscle == "Alle" || it.muscle == muscle) && it.label.contains(search, true)
+    var family by remember { mutableStateOf<String?>(null) }
+    val index =
+        remember(data.exercises) {
+            data.exercises.associateWith {
+                (it.label + " " + aliases(it.id).joinToString()).searchKey()
             }
-        if (matches.isEmpty()) Hint("Keine passende Übung")
-        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
-            items(matches.sortedBy { it.name }, key = { it.id }) { ex ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(
-                        Modifier.weight(1f)
-                            .clickable { if (select == null) selected = ex else select(ex) }
-                            .padding(vertical = 8.dp)
-                    ) {
-                        Heading(ex.name, 16)
-                        Hint(ex.muscle + " · " + ex.gear)
-                    }
-                    IconButton({ selected = ex }) {
-                        Icon(Icons.Default.Edit, "Notiz für " + ex.name)
+        }
+    val recent =
+        remember(data.moves, data.sessions) {
+            data.history.take(5).flatMap { data.movesOf(it.id) }.map { it.exercise }.toSet()
+        }
+    val favorites = data.options.starred
+    var which by remember { mutableStateOf("Alle Übungen") }
+    Sheet("Übungen", close) {
+        Choices(listOf("Alle Übungen", "Favoriten", "Zuletzt"), which) { which = it }
+
+        Field("Übung oder Gerät suchen", search) {
+            search = it
+            family = null
+        }
+        Choices(listOf("Alle") + muscles, muscle) { muscle = it }
+        if (!readOnly)
+            Action("+ Eigene Übung") {
+                selected = Exercise(search, muscles.first(), gearTypes.first())
+            }
+        var gear by remember { mutableStateOf(false) }
+        TextButton({ gear = !gear }) {
+            Text("Ausstattung · " + data.options.gears.joinToString().ifEmpty { "Alle" })
+        }
+        if (gear)
+            gearTypes.forEach { g ->
+                Toggle(g, g in data.options.gears) { on ->
+                    vm.runAction {
+                        changeOptions { it.copy(gears = if (on) it.gears + g else it.gears - g) }
                     }
                 }
-                HorizontalDivider(color = Muted.copy(alpha = .14f))
             }
+        val options = data.options
+        val query = search.searchKey()
+        val matches =
+            data.exercises.filter {
+                (muscle == "Alle" || it.muscle == muscle) &&
+                    index.getValue(it).near(query) &&
+                    (options.gears.isEmpty() || it.gear in options.gears) &&
+                    when (which) {
+                        "Favoriten" -> it.id in favorites
+                        "Zuletzt" -> it.id in recent
+                        else -> true
+                    }
+            }
+        if (matches.isEmpty()) Hint("Keine passende Übung")
+        val groups = matches.groupBy { it.family }
+        if (family != null && groups[family] == null) LaunchedEffect(groups.keys) { family = null }
+        if (family != null) {
+            TextButton({ family = null }) { Text("‹  Alle Familien") }
+            techniques[family]?.let { Hint(it) }
+        }
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
+            if (family == null)
+                items(
+                    groups.keys.sortedByDescending { name ->
+                        groups.getValue(name).any { it.id in recent || it.id in favorites }
+                    }
+                ) { name ->
+                    val variants = groups.getValue(name)
+                    Route(name, variants.first().muscle + " · " + variants.size + " Varianten") {
+                        family = name
+                    }
+                }
+            else
+                items(groups[family].orEmpty(), key = { it.id }) { ex ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(
+                            Modifier.weight(1f)
+                                .clickable { if (select == null) selected = ex else select(ex) }
+                                .padding(vertical = 8.dp)
+                        ) {
+                            Heading(ex.name, 16)
+                            Hint(ex.muscle + " · " + ex.gear)
+                        }
+                        if (!readOnly)
+                            IconButton({
+                                vm.runAction {
+                                    changeOptions {
+                                        it.copy(
+                                            starred =
+                                                if (ex.id in it.starred) it.starred - ex.id
+                                                else it.starred + ex.id
+                                        )
+                                    }
+                                }
+                            }) {
+                                Icon(
+                                    Icons.Default.Star,
+                                    "Favorit " + ex.name,
+                                    tint = if (ex.id in favorites) Accent else Muted,
+                                )
+                            }
+                        if (!readOnly)
+                            IconButton({ selected = ex }) {
+                                Icon(Icons.Default.Edit, "Notiz für " + ex.name)
+                            }
+                    }
+                    HorizontalDivider(color = Muted.copy(alpha = .14f))
+                }
         }
     }
     selected?.let { original ->
@@ -127,7 +246,19 @@ fun Picker(data: Snapshot, vm: GymViewModel, close: () -> Unit, select: ((Exerci
                 Choices(gearTypes, item.gear) { item = item.copy(gear = it) }
             }
             Label(item.muscle + " / " + item.gear)
+            item.secondary()?.let { Hint("Beteiligt je nach Ausführung · " + it) }
+            Hint(aliases(item.id).joinToString())
             Hint(item.loadHint)
+            if (!new)
+                Toggle("Als Ersatz ausschließen", item.id in data.options.hidden) { exclude ->
+                    vm.runAction {
+                        changeOptions {
+                            it.copy(
+                                hidden = if (exclude) it.hidden + item.id else it.hidden - item.id
+                            )
+                        }
+                    }
+                }
             Field("Persönliche Notiz", item.note) { item = item.copy(note = it) }
             Primary("Speichern", item.name.isNotBlank()) {
                 vm.runAction({
@@ -142,7 +273,15 @@ fun Picker(data: Snapshot, vm: GymViewModel, close: () -> Unit, select: ((Exerci
 }
 
 @Composable
-fun PlanEditor(initial: PlanDraft, data: Snapshot, vm: GymViewModel, close: () -> Unit) {
+fun PlanEditor(
+    initial: PlanDraft,
+    data: Snapshot,
+    vm: GymViewModel,
+    importing: Boolean = false,
+    added: List<Exercise> = emptyList(),
+    onSaved: () -> Unit = {},
+    close: () -> Unit,
+) {
     var draft by remember { mutableStateOf(initial) }
     var adding by remember { mutableStateOf<String?>(null) }
     var target by remember { mutableStateOf<WorkoutPlanExercise?>(null) }
@@ -150,65 +289,103 @@ fun PlanEditor(initial: PlanDraft, data: Snapshot, vm: GymViewModel, close: () -
     fun update(day: DayDraft) {
         draft = draft.copy(days = draft.days.map { if (it.day.id == day.day.id) day else it })
     }
-    Sheet("Trainingsplan", { if (draft != initial) discard = true else close() }) {
-        Label("Planeditor · " + draft.days.size + " Tage")
+    var expanded by remember { mutableStateOf(initial.days.firstOrNull()?.day?.id) }
+    Sheet("Plan bearbeiten", { if (draft != initial) discard = true else close() }) {
         Field("Planname", draft.plan.name) { draft = draft.copy(plan = draft.plan.copy(name = it)) }
         draft.days.forEach { entry ->
             val day = entry.day
             val items = entry.items
             key(day.id) {
-                Panel {
-                    Field("Trainingstag", day.name) {
-                        update(entry.copy(day = day.copy(name = it)))
-                    }
-                    Choices(weekdays, weekdays[day.weekday - 1]) {
-                        update(entry.copy(day = day.copy(weekday = weekdays.indexOf(it) + 1)))
-                    }
-                    if (items.size > 1) Hint("Griff halten und ziehen zum Sortieren")
-                    items.forEachIndexed { index, item ->
-                        key(item.id) {
-                            SortItem(
-                                data.exercise(item.exercise),
-                                item,
-                                { target = item },
-                                { delta ->
-                                    val sorted = items.toMutableList()
-                                    sorted.add(
-                                        (index + delta).coerceIn(items.indices),
-                                        sorted.removeAt(index),
-                                    )
-                                    update(entry.copy(items = sorted))
-                                },
-                            )
-                        }
-                    }
-                    Action("+ Übung hinzufügen") { adding = day.id }
-                    Action("Trainingstag kopieren") {
-                        val copy =
-                            day.copy(
-                                id = uid(),
-                                name = day.name + " · Kopie",
-                                weekday = day.weekday % 7 + 1,
-                            )
-                        val added = DayDraft(copy, items.map { it.copy(id = uid(), day = copy.id) })
-                        draft = draft.copy(days = draft.days + added)
-                    }
-                    if (draft.days.size > 1)
-                        Confirm("Tag entfernen", "Diesen Trainingstag entfernen?") {
-                            draft = draft.copy(days = draft.days - entry)
-                        }
+                val editing = expanded == day.id
+                Route(
+                    weekdays[day.weekday - 1] + " · " + day.name,
+                    items.size.toString() + " Übungen",
+                ) {
+                    expanded = if (editing) null else day.id
                 }
+                if (editing)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        var details by remember { mutableStateOf(items.isEmpty()) }
+                        TextButton({ details = !details }) {
+                            Text(if (details) "Details schließen" else "Tag und Uhrzeit bearbeiten")
+                        }
+                        if (details) {
+                            Field("Trainingstag", day.name) {
+                                update(entry.copy(day = day.copy(name = it)))
+                            }
+                            Choices(weekdays, weekdays[day.weekday - 1]) {
+                                update(
+                                    entry.copy(day = day.copy(weekday = weekdays.indexOf(it) + 1))
+                                )
+                            }
+                            TimeChoice(day.minute) {
+                                update(entry.copy(day = day.copy(minute = it)))
+                            }
+                            if (day.minute != null)
+                                Action("Uhrzeit entfernen") {
+                                    update(entry.copy(day = day.copy(minute = null)))
+                                }
+                        }
+                        items.forEachIndexed { index, item ->
+                            key(item.id) {
+                                SortItem(
+                                    data.exercise(item.exercise),
+                                    item,
+                                    { target = item },
+                                    { delta ->
+                                        val sorted = items.toMutableList()
+                                        sorted.add(
+                                            (index + delta).coerceIn(items.indices),
+                                            sorted.removeAt(index),
+                                        )
+                                        update(entry.copy(items = sorted))
+                                    },
+                                )
+                            }
+                        }
+                        Action("+ Übung hinzufügen") { adding = day.id }
+                        Action("Trainingstag kopieren") {
+                            val copy =
+                                day.copy(
+                                    id = uid(),
+                                    name = day.name + " · Kopie",
+                                    weekday = day.weekday % 7 + 1,
+                                )
+                            val added =
+                                DayDraft(copy, items.map { it.copy(id = uid(), day = copy.id) })
+                            draft = draft.copy(days = draft.days + added)
+                        }
+                        if (draft.days.size > 1)
+                            Confirm("Tag entfernen", "Diesen Trainingstag entfernen?") {
+                                draft = draft.copy(days = draft.days - entry)
+                            }
+                    }
             }
         }
         Action("+ Trainingstag") {
             val day = WorkoutPlanDay(draft.plan.id, "Training", draft.days.size % 7 + 1)
+            expanded = day.id
             draft = draft.copy(days = draft.days + DayDraft(day, emptyList()))
         }
         val valid =
             draft.plan.name.isNotBlank() &&
                 draft.days.all { it.day.name.isNotBlank() && it.items.isNotEmpty() }
         if (!valid) Hint("Gib jedem Tag einen Namen und mindestens eine Übung.")
-        Primary("Plan speichern", valid) { vm.runAction(close) { plan(draft) } }
+        var saving by remember { mutableStateOf(false) }
+        Spacer(Modifier.weight(1f))
+        Primary(if (importing) "Plan hinzufügen" else "Plan speichern", valid && !saving) {
+            saving = true
+            vm.runAction({
+                close()
+                onSaved()
+            }) {
+                try {
+                    plan(draft, if (importing) added else emptyList(), importing)
+                } finally {
+                    saving = false
+                }
+            }
+        }
     }
     if (discard)
         AlertDialog(
@@ -218,7 +395,7 @@ fun PlanEditor(initial: PlanDraft, data: Snapshot, vm: GymViewModel, close: () -
             dismissButton = { TextButton({ discard = false }) { Text("Zurück") } },
         )
     adding?.let { id ->
-        Picker(data, vm, { adding = null }) { ex ->
+        Picker(data, vm, { adding = null }, readOnly = importing) { ex ->
             val entry = draft.days.first { it.day.id == id }
             update(
                 entry.copy(items = entry.items + WorkoutPlanExercise(id, ex.id, entry.items.size))
@@ -303,8 +480,9 @@ fun Double.input() =
 
 @Composable
 fun TargetEditor(ex: Exercise, initial: Target, close: () -> Unit, save: (Target?) -> Unit) {
-    Sheet(ex.name, close) {
-        Label("Satzziel · " + ex.gear)
+    Sheet("Übungsziele", close) {
+        Title(ex.name)
+        Hint(ex.gear)
         var values by remember {
             mutableStateOf(
                 with(initial) { listOf("$count", "$low", "$high", "$seconds", step.input()) }
@@ -319,6 +497,7 @@ fun TargetEditor(ex: Exercise, initial: Target, close: () -> Unit, save: (Target
         val ints = values.map { it.toIntOrNull() ?: -1 }
         val goal = Target(ints[0], ints[1], ints[2], ints[3], values[4].decimal() ?: 0.0)
         if (!goal.valid()) Hint("1–30 Sätze, 1–200 Wdh., 0–1800 s, 0,01–100 kg")
+        Spacer(Modifier.weight(1f))
         Primary("Übernehmen", goal.valid()) { save(goal) }
         Confirm("Übung entfernen", "Übung aus dem Plan entfernen?") { save(null) }
     }

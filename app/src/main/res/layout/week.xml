@@ -1,0 +1,5 @@
+<LinearLayout android:id="@+id/container" xmlns:android="http://schemas.android.com/apk/res/android" android:orientation="vertical" android:layout_width="match_parent" android:layout_height="match_parent" android:padding="10dp" android:background="@drawable/widget_bg">
+<TextView android:id="@+id/goal" android:layout_width="match_parent" android:layout_height="wrap_content" android:textStyle="bold" android:textColor="#D8F872" android:textSize="14sp"/>
+<TextView android:id="@+id/dates" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:textColor="#F2F5EF" android:textSize="14sp"/>
+<TextView android:id="@+id/start" android:layout_width="match_parent" android:layout_height="48dp" android:gravity="center" android:textColor="#17210F" android:background="#D8F872" android:textStyle="bold" android:textSize="16sp"/>
+</LinearLayout>

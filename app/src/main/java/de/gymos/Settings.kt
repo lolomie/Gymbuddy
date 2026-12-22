@@ -17,6 +17,7 @@ import androidx.compose.ui.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
+import androidx.core.net.toUri
 import androidx.datastore.preferences.core.edit
 import java.util.Locale
 import kotlinx.coroutines.*
@@ -66,8 +67,15 @@ fun Settings(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit, close: 
         vm.runAction {
             dao.save(config)
             reminders(context, config.enabled)
+            syncRest(context, db)
             if (!config.enabled)
-                context.getSystemService(NotificationManager::class.java).cancelAll()
+                context
+                    .getSystemService(NotificationManager::class.java)
+                    .activeNotifications
+                    .filter { it.notification.channelId == "training" }
+                    .forEach {
+                        context.getSystemService(NotificationManager::class.java).cancel(it.id)
+                    }
         }
     }
     fun test() =
@@ -94,9 +102,7 @@ fun Settings(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit, close: 
     @Composable
     fun exportCsv(weightOnly: Boolean = false) {
         val launcher =
-            rememberLauncherForActivityResult(
-                CreateDocument("text/csv")
-            ) { uri ->
+            rememberLauncherForActivityResult(CreateDocument("text/csv")) { uri ->
                 if (uri != null)
                     scope.launch {
                         notice =
@@ -108,8 +114,7 @@ fun Settings(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit, close: 
                                         .bufferedWriter()
                                         .use {
                                             it.write(
-                                                if (weightOnly) data.weightCsv()
-                                                else data.csv()
+                                                if (weightOnly) data.weightCsv() else data.csv()
                                             )
                                         }
                                 }
@@ -119,13 +124,8 @@ fun Settings(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit, close: 
                             }
                     }
             }
-        Route(
-            if (weightOnly) "Gewicht als CSV"
-            else "Training als CSV"
-        ) {
-            launcher.launch(
-                if (weightOnly) "gym-os-gewicht.csv" else "gym-os.csv"
-            )
+        Route(if (weightOnly) "Gewicht als CSV" else "Training als CSV") {
+            launcher.launch(if (weightOnly) "gym-os-gewicht.csv" else "gym-os.csv")
         }
     }
     val open =
@@ -150,113 +150,289 @@ fun Settings(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit, close: 
     if (weight) Weigh(data, vm) { weight = false }
     if (goals || weight) return
     Sheet("Einstellungen", close) {
-        Title("System")
-        Label("01   /   Persönlich")
-        Panel {
-            Route("Profil und Ziele", data.phase?.mode ?: "Freies Training") { goals = true }
-            data.profile?.let { profile ->
-                Toggle("Gewicht anzeigen", profile.showWeight) { show ->
-                    vm.runAction { dao.save(profile.copy(showWeight = show)) }
-                }
-                if (profile.showWeight) Route("Gewicht eintragen") { weight = true }
-            }
-        }
-        Column {
-            Label("Darstellung")
-            Toggle("Helles Design", data.light) { light ->
-                vm.runAction { context.preferences.edit { it[lightKey] = light } }
-            }
-        }
-        HorizontalDivider(color = Line)
-        Label("02   /   Erinnerungen")
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Toggle("Benachrichtigungen", prefs.enabled) {
-                if (it) request(false) else save(prefs.copy(enabled = false))
-            }
-            Hint(
-                if (prefs.enabled && context.allowed()) "Aktiv · bis zu ${prefs.limit} pro Tag"
-                else "Aus oder in Android blockiert"
+        var section by remember { mutableStateOf("") }
+        val sections =
+            listOf(
+                "Profil & Ziele",
+                "Darstellung",
+                "Erinnerungen",
+                "Satzpause",
+                "Meine Apps",
+                "Datenschutz & Dateien",
             )
-            Action(
-                String.format(
-                    Locale.GERMANY,
-                    "Training um %02d:%02d Uhr",
-                    prefs.minute / 60,
-                    prefs.minute % 60,
-                )
-            ) {
-                TimePickerDialog(
-                        context,
-                        if (data.light) R.style.GymPickerLight else R.style.GymPickerDark,
-                        { _, h, m -> save(prefs.copy(minute = h * 60 + m)) },
-                        prefs.minute / 60,
-                        prefs.minute % 60,
-                        true,
-                    )
-                    .show()
-            }
-            Label("Ruhezeit · ${prefs.quietFrom} bis ${prefs.quietTo} Uhr")
-            for (start in listOf(true, false)) {
-                val hour = if (start) prefs.quietFrom else prefs.quietTo
-                Steps(if (start) "Beginn · Uhr" else "Ende · Uhr", hour, 0..23) { h ->
-                    save(if (start) prefs.copy(quietFrom = h) else prefs.copy(quietTo = h))
+        val details =
+            listOf(
+                if (data.options.fitness) "Kraft & Fitness"
+                else data.phase?.mode ?: "Freies Training",
+                "Design, Animationen und Coach",
+                "Zeiten und Häufigkeit",
+                "Vibration und System-Countdown",
+                "Schnellzugriffe",
+                "Backup, Export und Reset",
+            )
+        sections.forEachIndexed { i, item ->
+            if (i == 4) Integrations(data, vm) else Route(item, details[i]) { section = item }
+        }
+        Hint("GYM.OS 4.2  ·  Lokal auf diesem Gerät")
+        if (section.isNotBlank())
+            Sheet(section, { section = "" }) {
+                when (section) {
+                    sections[0] -> {
+                        Route("Ziel verwalten", data.phase?.mode) { goals = true }
+                        data.profile?.let { profile ->
+                            Toggle("Gewicht anzeigen", profile.showWeight) { show ->
+                                vm.runAction { dao.save(profile.copy(showWeight = show)) }
+                            }
+                            if (profile.showWeight) Route("Gewicht eintragen") { weight = true }
+                        }
+                    }
+                    sections[1] -> {
+                        val styles = listOf("Dunkel", "Hell", "System")
+                        styles.forEachIndexed { i, label ->
+                            OptionRow(
+                                label,
+                                if (data.options.systemTheme) i == 2
+                                else (i == 1) == data.light && i != 2,
+                            ) {
+                                vm.runAction {
+                                    changeOptions { it.copy(systemTheme = i == 2) }
+                                    if (i != 2) context.preferences.edit { it[lightKey] = i == 1 }
+                                }
+                            }
+                        }
+                        Toggle("Haptisches Feedback", data.options.haptic) { on ->
+                            vm.runAction { changeOptions { it.copy(haptic = on) } }
+                        }
+
+                        Toggle("Wochenserie", data.options.streak) { on ->
+                            vm.runAction { changeOptions { it.copy(streak = on) } }
+                        }
+                        Toggle("Animationen", data.options.animation) { on ->
+                            vm.runAction { changeOptions { it.copy(animation = on) } }
+                        }
+                        Toggle("Motivation", data.options.quotes) { on ->
+                            vm.runAction { changeOptions { it.copy(quotes = on) } }
+                        }
+                        if (data.options.quotes) {
+                            Label("Motivationsstil")
+                            Choices(listOf("Direkt", "Ruhig", "Sachlich"), data.options.style) {
+                                value ->
+                                vm.runAction { changeOptions { it.copy(style = value) } }
+                            }
+                        }
+                    }
+                    sections[2] -> {
+                        Toggle("Benachrichtigungen", prefs.enabled) {
+                            if (it) request(false) else save(prefs.copy(enabled = false))
+                        }
+                        Hint(
+                            if (prefs.enabled && context.allowed())
+                                "Aktiv · bis zu ${prefs.limit} pro Tag"
+                            else "Aus oder in Android blockiert"
+                        )
+                        var schedule by remember { mutableStateOf(false) }
+                        Route(if (schedule) "Weniger anzeigen" else "Zeiten und Häufigkeit") {
+                            schedule = !schedule
+                        }
+                        if (schedule) {
+                            Action(
+                                String.format(
+                                    Locale.GERMANY,
+                                    "Training um %02d:%02d Uhr",
+                                    prefs.minute / 60,
+                                    prefs.minute % 60,
+                                )
+                            ) {
+                                TimePickerDialog(
+                                        context,
+                                        if (data.light) R.style.GymPickerLight
+                                        else R.style.GymPickerDark,
+                                        { _, h, m -> save(prefs.copy(minute = h * 60 + m)) },
+                                        prefs.minute / 60,
+                                        prefs.minute % 60,
+                                        true,
+                                    )
+                                    .show()
+                            }
+                            Label("Ruhezeit · ${prefs.quietFrom} bis ${prefs.quietTo} Uhr")
+                            for (start in listOf(true, false)) {
+                                val hour = if (start) prefs.quietFrom else prefs.quietTo
+                                Steps(if (start) "Beginn · Uhr" else "Ende · Uhr", hour, 0..23) { h
+                                    ->
+                                    save(
+                                        if (start) prefs.copy(quietFrom = h)
+                                        else prefs.copy(quietTo = h)
+                                    )
+                                }
+                            }
+                            Steps("Max. pro Tag", prefs.limit, 1..6) {
+                                save(prefs.copy(limit = it))
+                            }
+                            Hint(
+                                "Gleiche Zeiten deaktivieren die Ruhezeit. Pausensignale zählen separat. Android kann Meldungen verzögern."
+                            )
+                            Action("Testbenachrichtigung") { request(true) }
+                        }
+                    }
+                    sections[3] -> {
+                        Toggle("Pausensignal mit Vibration", prefs.rest) {
+                            save(prefs.copy(rest = it))
+                        }
+                        PauseSettings(data, vm)
+                    }
+                    else -> {
+                        Title("Deine Daten.")
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Hint(
+                                "CSV und JSON sind unverschlüsselt. JSON enthält auch alle Messwerte und persönlichen Notizen."
+                            )
+                            exportCsv()
+                            if (data.weights.isNotEmpty()) exportCsv(weightOnly = true)
+                            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                                Route(
+                                    "JSON in Downloads speichern",
+                                    "Im öffentlichen Download-Ordner",
+                                ) {
+                                    vm.exportBackup(null)
+                                }
+                            }
+                            Route(
+                                "JSON-Backup erstellen",
+                                "Speicherort auswählen",
+                                click = exportBackup,
+                            )
+                            Action("Backup wiederherstellen") { open.launch(arrayOf("*/*")) }
+                        }
+                        HorizontalDivider(color = Line)
+                        Column {
+                            Confirm(
+                                "Alle Daten löschen",
+                                "Alle Trainings, Ziele, Messwerte, Notizen und Einstellungen endgültig löschen?",
+                            ) {
+                                vm.runAction(close) { restore(Snapshot(exercises = catalog)) }
+                            }
+                        }
+                    }
                 }
             }
-            Steps("Max. pro Tag", prefs.limit, 1..6) { save(prefs.copy(limit = it)) }
-            Hint(
-                "Gleiche Zeiten deaktivieren die Ruhezeit. Pausensignale zählen separat. Android kann Meldungen verzögern."
-            )
-            Action("Testbenachrichtigung") { request(true) }
-        }
-        Column {
-            Label("Satzpause")
-            Toggle("Pausensignal mit Vibration", prefs.rest) { save(prefs.copy(rest = it)) }
-        }
-        HorizontalDivider(color = Line)
-        Label("03   /   Lokale Daten")
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Hint(
-                "CSV und JSON sind unverschlüsselt. JSON enthält auch alle Messwerte und persönlichen Notizen."
-            )
-            exportCsv()
-            if (data.weights.isNotEmpty()) exportCsv(weightOnly = true)
-            if (android.os.Build.VERSION.SDK_INT >= 29) {
-                Route("JSON in Downloads speichern", "Im öffentlichen Download-Ordner") {
-                    vm.exportBackup(null)
-                }
-            }
-            Route("JSON-Backup erstellen", "Speicherort auswählen", click = exportBackup)
-            Action("Backup wiederherstellen") { open.launch(arrayOf("*/*")) }
-        }
-        HorizontalDivider(color = Line)
-        Column {
-            Confirm(
-                "Alle Daten löschen",
-                "Alle Trainings, Ziele, Messwerte, Notizen und Einstellungen endgültig löschen?",
-            ) {
-                vm.runAction(close) { restore(Snapshot(exercises = catalog)) }
-            }
-        }
     }
     if (notice.isNotEmpty()) Notice(notice) { notice = "" }
     restoreData?.let { backup ->
-        AlertDialog(
-            onDismissRequest = { restoreData = null },
-            title = { Heading("Lokale Daten ersetzen?") },
-            text = {
-                Text(
-                    "Das Backup enthält ${backup.history.size} Trainings. Alle aktuellen Daten werden ersetzt."
-                )
-            },
-            confirmButton = {
-                TextButton({
+        Drawer("Backup wiederherstellen?", { restoreData = null }) {
+            Text(
+                "Das Backup enthält ${backup.history.size} Trainings. Alle aktuellen Daten werden ersetzt."
+            )
+            Text(
+                "Diese Aktion lässt sich nicht rückgängig machen.",
+                color = MaterialTheme.colorScheme.error,
+            )
+            Button(
+                {
                     restoreData = null
                     vm.runAction(close) { restore(backup) }
-                }) {
-                    Text("Ersetzen")
-                }
-            },
-            dismissButton = { TextButton({ restoreData = null }) { Text("Abbrechen") } },
-        )
+                },
+                Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                shape = rounded,
+                colors =
+                    ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+            ) {
+                Text("Daten ersetzen")
+            }
+            TextButton({ restoreData = null }, Modifier.fillMaxWidth()) { Text("Abbrechen") }
+        }
     }
+}
+
+@Composable
+fun PauseSettings(data: Snapshot, vm: GymViewModel) {
+    val c = LocalContext.current
+    val opts = data.options
+    var tick by remember { mutableIntStateOf(0) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        tick++
+        onPauseOrDispose {}
+    }
+    val manager = c.getSystemService(NotificationManager::class.java)
+    val channel =
+        remember(data.notifications, tick) { c.restChannel(data.notifications.rest, opts.tone) }
+    val permission = rememberLauncherForActivityResult(RequestPermission()) { tick++ }
+    fun change(f: (Options) -> Options) {
+        vm.runAction {
+            changeOptions(f)
+            syncRest(context, db)
+        }
+    }
+    Toggle("Ton am Pausenende", opts.tone) { on -> change { it.copy(tone = on) } }
+    Toggle("Countdown im System", opts.ongoing) { on -> change { it.copy(ongoing = on) } }
+    var advanced by remember { mutableStateOf(false) }
+    Route(if (advanced) "Weniger anzeigen" else "Signal und Android-Einstellungen") {
+        advanced = !advanced
+    }
+    if (!advanced) return
+    Action("Vibration testen") { vm.message.value = c.vibrateRest() }
+    Hint(
+        "Pausensignale sind unabhängig von Erinnerungen und deren Ruhezeiten. Lautlos und Nicht stören können sie unterdrücken."
+    )
+    fun settings(action: String, channelId: String? = null) {
+        val intent =
+            android.content
+                .Intent(action)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, c.packageName)
+        if (channelId != null)
+            intent.putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, channelId)
+        if (action.contains("EXACT_ALARM")) intent.data = ("package:" + c.packageName).toUri()
+        runCatching { c.startActivity(intent) }
+            .onFailure { vm.message.value = "Öffne die App-Info in Android." }
+    }
+    if (!c.allowed())
+        Action("Hintergrundsignal zulassen") {
+            if (
+                Build.VERSION.SDK_INT >= 33 &&
+                    c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                        android.content.pm.PackageManager.PERMISSION_GRANTED
+            )
+                permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            else settings(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        }
+    val blocked = channel.importance == 0 || data.notifications.rest && !channel.shouldVibrate()
+    Route(
+        if (blocked) "Signal im Kanal blockiert" else "Android · Pausenkanal",
+        "Vibration und Ton prüfen",
+    ) {
+        settings(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS, channel.id)
+    }
+    if (!c.exact())
+        Route(
+            "Präzise Alarme erlauben",
+            "Ohne Zugriff kann das Signal im Hintergrund später kommen.",
+        ) {
+            settings("android.settings.REQUEST_SCHEDULE_EXACT_ALARM")
+        }
+    if (opts.ongoing)
+        Route(
+            "Systemanzeige",
+            when {
+                !c.allowed() || manager.getNotificationChannel("live-rest")?.importance == 0 ->
+                    "Blockiert"
+                Build.VERSION.SDK_INT >= 36 && manager.canPostPromotedNotifications() ->
+                    if (
+                        manager.activeNotifications.any {
+                            it.id == 7401 &&
+                                it.notification.flags and
+                                    android.app.Notification.FLAG_PROMOTED_ONGOING != 0
+                        }
+                    )
+                        "Live Update aktiv"
+                    else "Live Updates erlaubt · Anzeige abhängig vom Gerät"
+                else -> "Standard-Countdown"
+            },
+        ) {
+            settings(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        }
+    Hint(
+        "Bei Verzögerungen unter HyperOS in der App-Info Benachrichtigungen, Sperrbildschirm und Energiesparen prüfen."
+    )
 }

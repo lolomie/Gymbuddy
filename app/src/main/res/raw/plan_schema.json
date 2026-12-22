@@ -1,0 +1,140 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "gymos.training-plan"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "days": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "weekday": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 7
+          },
+          "minute": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1439
+          },
+          "exercises": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "gear": {
+                  "enum": [
+                    "Langhantel",
+                    "Kurzhanteln",
+                    "Maschine",
+                    "Kabelzug",
+                    "Körpergewicht",
+                    "Unterstützt"
+                  ]
+                },
+                "goal": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "count": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 30
+                    },
+                    "low": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 200
+                    },
+                    "high": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 200
+                    },
+                    "seconds": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 1800
+                    },
+                    "step": {
+                      "type": "number",
+                      "minimum": 0.01,
+                      "maximum": 100
+                    }
+                  },
+                  "required": [
+                    "count",
+                    "low",
+                    "high",
+                    "seconds",
+                    "step"
+                  ]
+                }
+              },
+              "required": [
+                "goal"
+              ],
+              "anyOf": [
+                {
+                  "required": [
+                    "id"
+                  ]
+                },
+                {
+                  "required": [
+                    "name",
+                    "gear"
+                  ]
+                }
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 32
+          }
+        },
+        "required": [
+          "name",
+          "weekday",
+          "exercises"
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 14
+    }
+  },
+  "required": [
+    "format",
+    "schemaVersion",
+    "name",
+    "days"
+  ],
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

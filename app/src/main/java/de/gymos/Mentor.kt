@@ -172,11 +172,21 @@ fun Analysis.tipFor(exercise: String, day: String?, before: Long = Long.MAX_VALU
                 pair.all { it.days >= 3 && it.monday.toEpochDay() >= phase.since } &&
                 pair.last().grams < pair.first().grams
         } else false
-    return advise(series(exercise, day, before), data.exercise(exercise), phase, falling)
+    val recommendation =
+        advise(series(exercise, day, before), data.exercise(exercise), phase, falling)
+    return if (
+        recommendation.kg != null &&
+            data.options.checkins[recommendation.last.session.id] == "Wenig Energie"
+    )
+        recommendation.copy(reason = Advice.MAINTAIN, kg = null, reps = emptyList())
+    else recommendation
 }
 
 fun Snapshot.compatibleDay(day: String?, id: String, goal: Target) =
-    day == null || targetsOf(day).singleOrNull { it.exercise == id }?.goal == goal
+    day == null ||
+        targetsOf(day)
+            .singleOrNull { equipment(it.exercise, it.goal).first == id }
+            ?.let { equipment(it.exercise, it.goal).second } == goal
 
 fun Analysis.current(d: Decision): Boolean {
     if (d.phase != data.phase?.id || d.exercise !in data.exercises.map { it.id }) return false

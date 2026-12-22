@@ -33,7 +33,13 @@ data class Exercise(
     @PrimaryKey val id: String = uid(),
 )
 
-@Serializable @Entity data class WorkoutPlan(val name: String, @PrimaryKey val id: String = uid())
+@Serializable
+@Entity
+data class WorkoutPlan(
+    val name: String,
+    @PrimaryKey val id: String = uid(),
+    val enabled: Boolean? = null,
+)
 
 @Serializable
 @Entity(
@@ -45,6 +51,7 @@ data class WorkoutPlanDay(
     val name: String,
     val weekday: Int,
     @PrimaryKey val id: String = uid(),
+    val minute: Int? = null,
 )
 
 @Serializable
@@ -75,6 +82,8 @@ data class WorkoutSession(
     val day: String? = null,
     val active: Int? = 1,
     @PrimaryKey val id: String = uid(),
+    val timerId: String? = null,
+    val timerStart: Long? = null,
 )
 
 @Serializable
@@ -132,6 +141,7 @@ data class NotificationSettings(
     val limit: Int = 2,
     val rest: Boolean = true,
     @PrimaryKey val id: Int = 1,
+    val extra: String? = null,
 )
 
 @Serializable
@@ -216,7 +226,7 @@ data class Snapshot(
     val weights: List<Weighing> = emptyList(),
     val schedule: List<Schedule> = emptyList(),
     val decisions: List<Decision> = emptyList(),
-    val version: Int = 3,
+    val version: Int = 4,
     val light: Boolean = false,
 ) {
     val live

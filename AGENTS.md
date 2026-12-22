@@ -1,6 +1,6 @@
 # GYM.OS
 
-- Verwende den bestehenden Checkout und den Gradle Wrapper mit JDK 17. Android SDK 35, minSdk 26. Keine Schlüssel oder lokalen SDK-Pfade einchecken.
+- Verwende den bestehenden Checkout und den Gradle Wrapper mit JDK 17. Android SDK 36, minSdk 26. Keine Schlüssel oder lokalen SDK-Pfade einchecken.
 - Halte die App vollständig offline. Keine INTERNET-Berechtigung, externen Dienste, Werbe- oder Tracking-SDKs. Android-Berechtigungen nur bei einer bewussten Aktion anfragen.
 - Deutsche Oberfläche, Material 3, vier Hauptbereiche. Primäre Bedienung einhändig mit ausreichend großen Touch-Flächen. Helles und dunkles Design prüfen.
 - Datenflüsse über Room, Store und GymViewModel. Transaktionen für zusammengehörige Schreibzugriffe. Vorschläge bleiben unbestätigt. Stabile Übungs-IDs auch bei Katalogerweiterungen beibehalten.

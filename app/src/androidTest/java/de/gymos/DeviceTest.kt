@@ -28,7 +28,7 @@ class DatabaseTest {
 
     private fun open() =
         Room.databaseBuilder(context, GymDatabase::class.java, name)
-            .addMigrations(migration12, migration23)
+            .addMigrations(migration12, migration23, migration34)
             .build()
 
     @After
@@ -57,7 +57,7 @@ class DatabaseTest {
     fun offlineLifecycleAndRestore() = runBlocking {
         var db = open()
         var store = Store(db, context)
-        assertEquals(Snapshot(), decodeBackup(store.backupSnapshot().copy(light=false).backup()))
+        assertEquals(Snapshot(), decodeBackup(store.backupSnapshot().copy(light = false).backup()))
         store.state.first()
         val plan = draft("Ganzkörper")
         store.plan(plan)
@@ -97,6 +97,43 @@ class DatabaseTest {
         assertTrue(runCatching { db.dao().restore(broken) }.isFailure)
         assertEquals(done.sets, db.dao().sets())
         db.close()
+    }
+
+    @Test
+    fun swapKeepsConfirmedPerformance() = runBlocking {
+        val db = open()
+        try {
+            val store = Store(db, context)
+            store.state.first()
+            val plan = draft("Ganzkörper")
+            store.plan(plan)
+            store.start(plan.days.single().day, readiness = "Normal")
+            val initial = db.dao().read()
+            val id = initial.live!!.id
+            val move = initial.movesOf(id).first()
+            val row = initial.setsOf(move.id).first()
+            db.dao().save(row.copy(kg = 60.0))
+            store.prepare(move, db.dao().read().setsOf(move.id))
+            val prepared = db.dao().read().setsOf(move.id)
+            assertEquals(2, prepared.count { it.kind == WARM })
+            assertTrue(prepared.none { it.confirmed })
+            store.confirm(prepared.first())
+            store.confirm(prepared.first { it.kind == WORK })
+            val before = db.dao().read()
+            val alternative = before.alternatives(move).first()
+            store.add(id, alternative.id, move)
+            val after = db.dao().read()
+            assertEquals(before.setsOf(move.id).filter { it.confirmed }, after.setsOf(move.id))
+            val replacement = after.movesOf(id).single { it.exercise == alternative.id }
+            assertEquals(2, after.setsOf(replacement.id).size)
+            assertTrue(after.setsOf(replacement.id).all { it.kg == 0.0 && !it.confirmed })
+            assertEquals(initial.targets, after.targets)
+            assertEquals("Normal", after.options.checkins[id])
+            store.finish()
+            assertEquals(480.0, Analysis(db.dao().read()).efforts.single().volume, 0.01)
+        } finally {
+            db.close()
+        }
     }
 
     @Test
@@ -179,6 +216,11 @@ class DatabaseTest {
                     listOf("Profile", "WeekGoal", "Schedule", "Phase", "Weighing", "Decision")) sql
                     .execSQL("DROP TABLE $table")
                 sql.execSQL("DROP TABLE room_master_table")
+                legacyTables(sql)
+                sql.execSQL(
+                    "INSERT INTO WorkoutSession (id,name,start,note,pause,active) VALUES (?, ?, ?, '', ?, 1)",
+                    arrayOf<Any>(session.id, session.name, session.start, session.pause),
+                )
                 sql.version = 2
             }
         val db = open()
@@ -197,6 +239,72 @@ class DatabaseTest {
         assertTrue(clean.weights.isEmpty())
         assertFalse(clean.light)
         db.close()
+    }
+
+    private fun legacyTables(sql: SQLiteDatabase) {
+        sql.execSQL("DROP TABLE WorkoutPlan")
+        sql.execSQL(
+            "CREATE TABLE IF NOT EXISTS `WorkoutPlan` (`name` TEXT NOT NULL, `id` TEXT NOT NULL, PRIMARY KEY(`id`))"
+        )
+        sql.execSQL("DROP TABLE WorkoutPlanDay")
+        sql.execSQL(
+            "CREATE TABLE IF NOT EXISTS `WorkoutPlanDay` (`plan` TEXT NOT NULL, `name` TEXT NOT NULL, `weekday` INTEGER NOT NULL, `id` TEXT NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`plan`) REFERENCES `WorkoutPlan`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )"
+        )
+        sql.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_WorkoutPlanDay_plan` ON `WorkoutPlanDay` (`plan`)"
+        )
+        sql.execSQL("DROP TABLE WorkoutSession")
+        sql.execSQL(
+            "CREATE TABLE IF NOT EXISTS `WorkoutSession` (`name` TEXT NOT NULL, `start` INTEGER NOT NULL, `end` INTEGER, `note` TEXT NOT NULL, `pause` INTEGER NOT NULL, `day` TEXT, `active` INTEGER, `id` TEXT NOT NULL, PRIMARY KEY(`id`))"
+        )
+        sql.execSQL(
+            "CREATE UNIQUE INDEX IF NOT EXISTS `index_WorkoutSession_active` ON `WorkoutSession` (`active`)"
+        )
+        sql.execSQL("DROP TABLE NotificationSettings")
+        sql.execSQL(
+            "CREATE TABLE IF NOT EXISTS `NotificationSettings` (`enabled` INTEGER NOT NULL, `minute` INTEGER NOT NULL, `quietFrom` INTEGER NOT NULL, `quietTo` INTEGER NOT NULL, `limit` INTEGER NOT NULL, `rest` INTEGER NOT NULL, `id` INTEGER NOT NULL, PRIMARY KEY(`id`))"
+        )
+    }
+
+    @Test
+    fun isolatedPlanImport() = runBlocking {
+        val db = open()
+        try {
+            val store = Store(db, context)
+            store.state.first()
+            val old = draft("Ganzkörper")
+            store.plan(old)
+            store.start(old.days.first().day)
+            val before = db.dao().read()
+            val p = old.file(before)
+            val add =
+                p.draftWith(
+                    p.days
+                        .flatMap { it.exercises }
+                        .associateWith { it.matches(before.exercises).single() }
+                )
+            store.plan(add, importing = true)
+            val after = db.dao().read()
+            assertEquals(
+                before,
+                after.copy(
+                    plans = after.plans.filterNot { it.id == add.plan.id },
+                    days = after.days.filterNot { it.plan == add.plan.id },
+                    targets = after.targets.filter { t -> before.days.any { it.id == t.day } },
+                ),
+            )
+            val bad =
+                add.duplicate().let {
+                    it.copy(
+                        plan = it.plan.copy(enabled = false),
+                        days = it.days + DayDraft(WorkoutPlanDay(it.plan.id, "Bad", 1), emptyList()),
+                    )
+                }
+            assertTrue(runCatching { store.plan(bad, importing = true) }.isFailure)
+            assertEquals(after, db.dao().read())
+        } finally {
+            db.close()
+        }
     }
 
     @Test
@@ -220,6 +328,7 @@ class DatabaseTest {
                     listOf("Profile", "WeekGoal", "Schedule", "Phase", "Weighing", "Decision")) sql
                     .execSQL("DROP TABLE $table")
                 sql.execSQL("DROP TABLE room_master_table")
+                legacyTables(sql)
                 sql.version = 1
             }
         val migrated = open()
@@ -303,11 +412,11 @@ class NavigationTest {
                 large = big
             }
             compose.runOnIdle { width = dp }
-            compose.onNodeWithText("Training starten").assertExists()
+            compose.onNodeWithText("Trainingsplan wählen").assertExists()
             compose.onNodeWithText("Training").performClick()
             compose.onNodeWithText("Freies Training starten").assertExists()
             compose.onNodeWithText("Coach").performClick()
-            compose.onNodeWithText("COACH.").assertExists()
+            compose.onNodeWithText("Zielpfad").assertExists()
             compose.onNodeWithText("Fortschritt").performClick()
             compose.onNodeWithText("Schließe ein Training", substring = true).assertExists()
             compose.onNodeWithText("Verlauf").performClick()
@@ -315,7 +424,7 @@ class NavigationTest {
             compose.onNodeWithText("Mo").assertExists()
             compose.onNodeWithText("Heute").performClick()
         }
-        compose.onNodeWithText("Training starten").performScrollTo().performClick()
+        compose.onNodeWithText("Freies Training starten").performScrollTo().performClick()
         compose.waitUntil(60000) { vm.data.value?.live != null }
         compose.onNodeWithText("+ Übung hinzufügen").assertExists()
     }

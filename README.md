@@ -1,23 +1,29 @@
-# GYM.OS 3.0 für Android
+# GYM.OS 4.2 für Android
+
+[Version 4.2 · Bedienung, Funktionsumfang und Testmatrix](docs/version-4.2.md)
+
+[Version 4.1 · Trainingsabschluss, Countdown, Meine Apps und Prüfstand](docs/version-4.1.md)
+
+[Neu in Version 4 · Bedienung, Datenformate, Quellen und Geräteprüfung](docs/version-4.md)
 
 Lokales Krafttraining auf Deutsch, ab Android 8 (API 26). Die App läuft ohne Konto und ohne Internetberechtigung. Der Quellcode liegt im bereitgestellten Checkout Gymbuddy. Das Android-Paket heißt `de.gymos`.
 
-Die vollständige [Übergabe für einen neuen Chat](docs/uebergabe.md) enthält alle Bereiche, Voreinstellungen, Übungen mit IDs, Berechnungen und den Prüfstand.
+Die [Übergabe von Version 3](docs/uebergabe.md) dokumentiert den damaligen Stand. Der [Inhaltsbericht](docs/inhalte.txt) zählt die aktuellen Einträge.
 
 ## Installation
 
 1. Die Datei `app-debug.apk` auf das Smartphone kopieren und im Dateimanager öffnen. Falls Android danach fragt, das Installieren aus dieser Quelle für den Dateimanager erlauben. Die Freigabe lässt sich nach der Installation wieder entfernen.
 2. Alternativ mit aktivem USB-Debugging und bestätigtem Gerät `adb install -r app/build/outputs/apk/debug/app-debug.apk` ausführen.
-3. Beim ersten Start Muskelaufbau, Abnehmen oder freies Training wählen. Ohne Vorgabe gilt ein Wochenziel von drei Einheiten. Das Zahnrad öffnet Ziele, Gewicht, Design, Benachrichtigungen und Backup. Vor dem Update eine JSON-Sicherung anlegen und die bisherige App installiert lassen.
-4. Über **Training** eine Vorlage wählen oder frei starten. Im Plan öffnet der Stift die Satzziele. Den Griff länger drücken, verschieben und loslassen. Für jede Variante und jedes anders übersetzte Gerät eine eigene Übung anlegen.
-5. Gewicht und Wiederholungen eintragen und den Haken drücken. Ein grüner Haken neben der Leistung markiert einen gespeicherten Satz. Zum Korrigieren die Zeile antippen und erneut bestätigen. Die Schaltflächen − und + ändern den Vorschlag. Für einen Supersatz den ersten Satz als „Supersatz“ markieren und direkt bei der Partnerübung fortfahren. Der letzte Satz des Paars startet als Arbeitssatz die Pause.
+3. Beim ersten Start Muskelaufbau, Abnehmen oder freies Training wählen. Ohne Vorgabe gilt ein Wochenziel von drei Einheiten. Das Reglersymbol öffnet Ziele, Gewicht, Design, Benachrichtigungen und Backup. Vor dem Update eine JSON-Sicherung anlegen und die bisherige App installiert lassen.
+4. Über **Training** eine Vorlage wählen oder frei starten. Im Plan öffnet der Stift die Satzziele. Den Griff länger drücken, verschieben und loslassen. Im Training vor dem ersten Satz über ⋮ → Geräteprofil Sitz, Griff und Gewichtsschritt je Maschine speichern.
+5. Gewicht und Wiederholungen eintragen und „Satz bestätigen“ antippen. Ein grüner Haken neben der Leistung markiert einen gespeicherten Satz. Zum Korrigieren die Zeile antippen und erneut bestätigen. Die Schaltflächen − und + ändern den Vorschlag. Für einen Supersatz den ersten Satz als „Supersatz“ markieren und direkt bei der Partnerübung fortfahren. Der letzte Satz des Paars startet als Arbeitssatz die Pause.
 6. **Training abschließen** übernimmt bestätigte Sätze in den Verlauf. Ein offenes Training wird aus Room geladen. Unter **Fortschritt → Verlauf** lassen sich auch abgeschlossene Einheiten korrigieren, duplizieren oder löschen.
 
 Die Debug-APK ist für die persönliche Erprobung signiert. Vor dem Wechsel zu einem anderen Signaturschlüssel unbedingt ein JSON-Backup außerhalb der App speichern. Android akzeptiert Updates bei gleichem Paketnamen nur mit passender Signatur. Eine Deinstallation löscht den lokalen Datenbestand.
 
 ## Build und Tests
 
-Voraussetzungen sind JDK 17, Android SDK Platform 35, Build Tools 35.0.0 und Platform Tools. Das Projekt kann in Android Studio geöffnet werden. Für den Terminal-Build `ANDROID_HOME` oder `sdk.dir` in der lokalen Datei `local.properties` setzen. Der Gradle Wrapper lädt Gradle 8.11.1 mit SHA-256-Prüfung. Das erste Auflösen der Abhängigkeiten erfordert Internetzugriff.
+Voraussetzungen sind JDK 17, Android SDK Platform 36, Build Tools 35.0.0 und Platform Tools. Das Projekt kann in Android Studio geöffnet werden. Für den Terminal-Build `ANDROID_HOME` oder `sdk.dir` in der lokalen Datei `local.properties` setzen. Der Gradle Wrapper lädt Gradle 8.11.1 mit SHA-256-Prüfung. Das erste Auflösen der Abhängigkeiten erfordert Internetzugriff.
 
 ```sh
 ./gradlew testDebugUnitTest lintDebug assembleDebug
@@ -42,9 +48,9 @@ apksigner verify --verbose ../gym-os.apk
 
 - Kotlin, Compose Material 3, Hilt und MVVM. `GymViewModel` veröffentlicht den lokalen Zustand als StateFlow und führt Aktionen über `Store` aus. Die Oberfläche sammelt den Zustand lebenszyklusgebunden. DataStore hält die Designpräferenz.
 - 16 Room-Tabellen mit Fremdschlüsseln, Positionsindizes, eindeutigen IDs und einem eindeutigen Kennzeichen für die laufende Einheit. Ein Plan wird beim Start in eigenständige Übungsziele kopiert. Planänderungen und das Löschen eines Plans lassen frühere Einheiten bestehen. Die optionale Tages-ID dient als Herkunftsvermerk.
-- `Database.kt` enthält die Migrationen 1 → 2 für persönliche Übungsnotizen und 2 → 3 für Profil, Zielphasen, Wochenziele, Gewicht, Plantermine und Mentorentscheidungen. Die alten Wochenziele dienen beim Update als Startwert. Ein fehlender Wert ergibt drei Einheiten. Für ältere Zeiträume bleibt das Ziel unbekannt. Das aktuelle Schema liegt unter `app/schemas`. Ein fehlender Migrationspfad führt zu einem Fehler. Es gibt keinen destruktiven Fallback.
-- Room-Invalidierungen laden einen konsistenten Stand in einer Transaktion. `Analysis.kt` berechnet die Kennzahlen daraus neu. Der Katalog verwendet stabile IDs. Die 108 Einträge werden beim ersten Öffnen ergänzt. Notizen bleiben erhalten.
-- JSON 3 enthält alle Tabellen und die Designpräferenz, inklusive Notizen und Körpergewicht. Originalexporte aus Version 2 bleiben lesbar. Vor dem Ersetzen werden Struktur, Wertebereiche, Verweise und doppelte Schlüssel geprüft. Die Bestätigung ersetzt die Daten in einer Room-Transaktion. Ein gleichzeitig gespeichertes Merkmal im Profil bewirkt, dass beim nächsten Start ein unterbrochener Abgleich von DataStore, Alarm und Erinnerungen wiederholt wird. Trainings-CSV enthält bestätigte Sätze aus abgeschlossenen Einheiten. Eine eigene, freiwillige CSV enthält Datum und Gewicht. Beide verwenden UTF-8 und Semikolon als Trennzeichen. Ab Android 10 speichert „JSON in Downloads speichern“ eine neue unverschlüsselte Datei im öffentlichen Download-Ordner. Alternativ lässt sich der Speicherort über den Android-Dateidialog wählen. Die Erfolgsmeldung mit Dateiname und Bytezahl erscheint nur, wenn der Inhalt nach dem Schließen vollständig zurückgelesen wurde und Android die passende Größe meldet. Bei Anbietern ohne Größenangabe kann die Sicherung nicht bestätigt werden.
+- `Database.kt` enthält die Migrationen 1 → 2 für persönliche Übungsnotizen und 2 → 3 für Profil, Zielphasen, Wochenziele, Gewicht, Plantermine und Mentorentscheidungen. Migration 3 → 4 ergänzt Pausenkennung, Planaktivierung, Startzeit und optionale Einstellungen. Die alten Wochenziele dienen beim Update als Startwert. Ein fehlender Wert ergibt drei Einheiten. Für ältere Zeiträume bleibt das Ziel unbekannt. Das aktuelle Schema liegt unter `app/schemas`. Ein fehlender Migrationspfad führt zu einem Fehler. Es gibt keinen destruktiven Fallback.
+- Room-Invalidierungen laden einen konsistenten Stand in einer Transaktion. `Analysis.kt` berechnet die Kennzahlen daraus neu. Der Katalog verwendet stabile IDs. Die fehlenden Katalogeinträge werden beim ersten Öffnen ergänzt. Notizen bleiben erhalten.
+- JSON 4 enthält alle Tabellen und die Designpräferenz, inklusive Notizen und Körpergewicht. Originalexporte aus Version 2 und 3 bleiben lesbar. Vor dem Ersetzen werden Struktur, Wertebereiche, Verweise und doppelte Schlüssel geprüft. Die Bestätigung ersetzt die Daten in einer Room-Transaktion. Ein gleichzeitig gespeichertes Merkmal im Profil bewirkt, dass beim nächsten Start ein unterbrochener Abgleich von DataStore, Alarm und Erinnerungen wiederholt wird. Trainings-CSV enthält bestätigte Sätze aus abgeschlossenen Einheiten. Eine eigene, freiwillige CSV enthält Datum und Gewicht. Beide verwenden UTF-8 und Semikolon als Trennzeichen. Ab Android 10 speichert „JSON in Downloads speichern“ eine neue unverschlüsselte Datei im öffentlichen Download-Ordner. Alternativ lässt sich der Speicherort über den Android-Dateidialog wählen. Die Erfolgsmeldung mit Dateiname und Bytezahl erscheint nur, wenn der Inhalt nach dem Schließen vollständig zurückgelesen wurde und Android die passende Größe meldet. Bei Anbietern ohne Größenangabe kann die Sicherung nicht bestätigt werden.
 - Der private App-Speicher nutzt die Sicherheitsmechanismen von Android. Automatische Systembackups sind ausgeschlossen. Beim Zurücksetzen werden persönliche Datensätze gelöscht, der Katalog wird neu angelegt und Erinnerungen werden abbestellt. SQLite verwendet Secure Delete. Externe Exporte müssen separat gelöscht werden. Eine physische Löschgarantie für Flash-Speicher besteht nicht.
 
 ## Berechnungen
@@ -80,7 +86,7 @@ Die Eingabe in kg bezeichnet die effektive Gesamtlast je Wiederholung. Bei zwei 
 
 Android 13 oder höher fragt nach der Berechtigung erst beim Aktivieren oder Testen. Trainingserinnerungen, verpasste Einheiten nach zwei Stunden, Rekorde, Wochenziel und Montagsrückblick laufen lokal. Ein WorkManager-Auftrag prüft bei aktivierter Option in einem flexiblen 15-Minuten-Intervall. Eine bereits absolvierte oder laufende Einheit unterdrückt Trainingserinnerungen an diesem Tag. Ruhetage erhalten keine Trainingsaufforderung. Wochenberichte werden montags ab 9 Uhr für die Vorwoche erzeugt. Die Ereignis-ID verhindert Wiederholungen. Ruhezeiten gelten auch über Mitternacht.
 
-Pausen verwenden eine gespeicherte Endzeit, den sichtbaren Countdown und einen ungenauen AlarmManager-Alarm. Die Datenbank koordiniert das einmalige Signal. Ein mehr als zwei Minuten verspätetes Signal wird verworfen. Vibration lässt sich separat ausschalten. Pausensignale und manuelle Tests sind vom Tageslimit ausgenommen. Doze, gesperrte Benachrichtigungskanäle, Stromsparmodi, erzwungenes Beenden und Herstellerregeln können Signale verzögern oder verhindern. Für minutengenaue Zustellung gibt es keine Garantie.
+Pausen verwenden eine gespeicherte Endzeit, den sichtbaren Countdown und je nach Freigabe einen exakten oder flexiblen AlarmManager-Alarm. Die Datenbank koordiniert das einmalige Signal. Ein mehr als zwei Minuten verspätetes Signal wird verworfen. Vibration lässt sich separat ausschalten. Pausensignale und manuelle Tests sind vom Tageslimit ausgenommen. Doze, gesperrte Benachrichtigungskanäle, Stromsparmodi, erzwungenes Beenden und Herstellerregeln können Signale verzögern oder verhindern. Für minutengenaue Zustellung gibt es keine Garantie.
 
 Die Daten bleiben auf dem Gerät. Exporte sind unverschlüsselt. Bestätigte Sätze und die laufende Einheit sind dauerhaft gespeichert. Unbestätigte Eingaben und Änderungen im offenen Planeditor können beim Beenden verloren gehen. Sehr lange Verläufe erhöhen den Aufwand für die Neuberechnung. Physische Geräte, herstellerspezifische Hintergrundbeschränkungen, die tatsächliche Vibration und eine persönlich signierte Release-APK müssen separat geprüft werden.
 

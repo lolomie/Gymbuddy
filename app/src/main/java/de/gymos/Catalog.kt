@@ -30,7 +30,7 @@ private val rows =
         "2Wadenheben stehend|2Wadenheben sitzend|4Wadenheben|1Wadenheben|0Wadenheben|2Wadenpresse|4Wadenheben einbeinig|1Wadenheben sitzend|2Donkey Calf Raises|1Wadenheben einbeinig",
         "4Crunches|3Crunches|2Bauchpresse|4Beinheben hängend|4Knieheben|4Reverse Crunches|4Sit-ups|1Russian Twist|3Woodchopper|4Fahrrad-Crunches|4V-Ups|4Beinheben liegend",
     )
-val catalog =
+private val baseCatalog =
     rows.flatMapIndexed { i, row ->
         row.split("|").mapIndexed { j, item ->
             Exercise(
@@ -67,3 +67,55 @@ val templates =
         "Ganzkörper" to listOf("Ganzkörper" to listOf("5-0", "0-0", "1-3", "2-1", "9-0")),
         "Individuell" to listOf("Training" to emptyList()),
     )
+
+private val english =
+    listOf(
+        "Bench press|Incline bench press|Decline bench press|Bench press|Incline bench press|Fly|Chest press|Pec deck|Crossover|Push ups|Chest dips|Chest dips",
+        "Pull ups|Pull ups|Chin ups|Lat pulldown|Seated row|Bent over row|One arm row|T bar row|Pullover|Deadlift|Row|Back extension",
+        "Shoulder press|Shoulder press|Shoulder press|Lateral raise|Lateral raise|Lateral raise|Front raise|Reverse pec deck|Face pull|Reverse fly|Upright row",
+        "Biceps curl|Biceps curl|Hammer curl|Concentration curl|Preacher curl|Incline curl|Curl|Hammer curl|Biceps curl|Reverse curl",
+        "Pushdown|Overhead extension|Close grip bench press|French press|Kickback|Triceps extension|Dips|Dips|Triceps press|Diamond push up",
+        "Squat|Front squat|Goblet squat|Leg press|Leg extension|Hack squat|Lunge|Bulgarian split squat|Squat|Pistol squat|Step up",
+        "Prone leg curl|Seated leg curl|Standing leg curl|Romanian deadlift|Romanian deadlift|Nordic curl|Good morning|Leg curl|Sliding leg curl|Single leg deadlift",
+        "Hip thrust|Hip thrust|Glute bridge|Glute bridge|Glute kickback|Hip abduction|Pull through|Sumo deadlift|Frog pumps|Hip abduction",
+        "Standing calf raise|Seated calf raise|Calf raise|Calf raise|Calf raise|Calf press|Single leg calf raise|Seated calf raise|Donkey calf raise|Single leg calf raise",
+        "Crunch|Crunch|Abdominal crunch|Hanging leg raise|Knee raise|Reverse crunch|Sit up|Russian twist|Woodchopper|Bicycle crunch|V up|Lying leg raise",
+    )
+private val extraRows by lazy {
+    requireNotNull(Exercise::class.java.getResourceAsStream("/strength.tsv"))
+        .bufferedReader()
+        .useLines { seq -> seq.map { it.split('\t') }.associateBy { "strength-" + it[0] } }
+}
+val catalog by lazy {
+    baseCatalog +
+        extraRows.map { (id, r) ->
+            Exercise(r[3], muscles[r[1].toInt()], gearTypes[r[2].toInt()], id = id)
+        }
+}
+private val names by lazy {
+    english
+        .flatMapIndexed { i, s -> s.split('|').mapIndexed { j, name -> "base-$i-$j" to name } }
+        .toMap()
+}
+
+fun aliases(id: String): List<String> {
+    val name = names[id] ?: extraRows[id]?.get(4) ?: return emptyList()
+    return if (name == "Shrugs") listOf(name, "Shrug") else listOf(name)
+}
+
+fun Exercise.secondary() =
+    extraRows[id]?.get(5)
+        ?: if (id in names)
+            listOf(
+                "Trizeps, Schultern",
+                "Bizeps",
+                "Oberer Rücken",
+                "Unterarme",
+                "Schultern",
+                "Gesäß",
+                "Gesäß",
+                "Beinbeuger",
+                "Fußmuskulatur",
+                "Hüftbeuger",
+            )[muscles.indexOf(muscle)]
+        else null

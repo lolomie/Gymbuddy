@@ -1,0 +1,25 @@
+{
+  "format": "gymos.training-plan",
+  "schemaVersion": 1,
+  "name": "Oberkörper",
+  "days": [
+    {
+      "name": "Drücken",
+      "weekday": 1,
+      "minute": 1080,
+      "exercises": [
+        {
+          "name": "Bankdrücken",
+          "gear": "Langhantel",
+          "goal": {
+            "count": 3,
+            "low": 8,
+            "high": 12,
+            "seconds": 90,
+            "step": 2.5
+          }
+        }
+      ]
+    }
+  ]
+}

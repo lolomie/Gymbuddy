@@ -94,17 +94,18 @@ suspend fun Store.setPhase(new: Phase) =
 
 fun Profile.availableDays() = (1..7).filter { available and (1 shl it) != 0 }
 
-fun Profile.proposal(amount: Int): PlanDraft? {
+fun Profile.proposal(amount: Int, split: String? = null): PlanDraft? {
     val selected = availableDays().take(amount)
     if (selected.isEmpty()) return null
     val base =
         draft(
-            when (selected.size) {
-                1 -> "Ganzkörper"
-                2,
-                4 -> "Upper/Lower"
-                else -> "Push/Pull/Legs"
-            }
+            split
+                ?: when (selected.size) {
+                    1 -> "Ganzkörper"
+                    2,
+                    4 -> "Upper/Lower"
+                    else -> "Push/Pull/Legs"
+                }
         )
     return base.copy(
         days =

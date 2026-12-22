@@ -82,7 +82,7 @@ class Analysis(
     val next =
         (0L..7L).firstNotNullOfOrNull { offset ->
             val date = today.plusDays(offset)
-            data.days
+            data.activeDays
                 .firstOrNull { d ->
                     d.weekday == date.dayOfWeek.value &&
                         history.none { it.start.date(zone) == date && it.day == d.id }

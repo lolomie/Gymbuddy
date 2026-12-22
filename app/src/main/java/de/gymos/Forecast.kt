@@ -91,12 +91,12 @@ data class TimeSlot(
     val estimate
         get() = items.sumOf { it.goal.minutes() }
 
-    fun short(focus: String?): List<WorkoutPlanExercise> {
+    fun short(focus: String?,budget:Int=25): List<WorkoutPlanExercise> {
         val sorted = items.sortedByDescending { it.exercise == focus }
         val chosen = mutableListOf<WorkoutPlanExercise>()
         var time = 0
         for (item in sorted) {
-            if (time + item.goal.minutes() <= 25) {
+            if (time + item.goal.minutes() <= budget) {
                 chosen.add(item)
                 time += item.goal.minutes()
             }
@@ -106,7 +106,7 @@ data class TimeSlot(
 }
 
 fun Analysis.timeSlots() =
-    data.days
+    data.activeDays
         .sortedBy { it.weekday }
         .map { day ->
             val items = data.targetsOf(day.id)

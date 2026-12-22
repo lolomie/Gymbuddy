@@ -10,7 +10,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.*
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.*
 
 val Context.preferences by preferencesDataStore("appearance")
 val lightKey = booleanPreferencesKey("light")
@@ -91,21 +91,35 @@ constructor(
         }
         emitAll(
             combine(db.observe(), context.preferences.data) { data, prefs ->
-                data.copy(light = prefs[lightKey] ?: false)
+                val updated = data.copy(light = prefs[lightKey] ?: false)
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { context.widgets(updated) }
+                }
+                updated
             }
         )
     }
 
-    suspend fun plan(draft: PlanDraft) =
+    suspend fun plan(
+        draft: PlanDraft,
+        added: List<Exercise> = emptyList(),
+        importing: Boolean = false,
+    ) =
         db.withTransaction {
             require(draft.plan.name.isNotBlank() && draft.days.isNotEmpty())
+            if (importing) {
+                require(draft.plan.enabled == false && dao.plans().none { it.id == draft.plan.id })
+                val ids = draft.days.flatMap { it.items }.map { it.exercise }.toSet()
+                dao.insertExercise(added.filter { it.id in ids })
+            }
             closeDays(draft.plan.id)
             dao.save(draft.plan)
             dao.clearDays(draft.plan.id)
             draft.days.forEach { (day, items) ->
                 require(day.name.isNotBlank() && day.weekday in 1..7 && items.isNotEmpty())
                 dao.save(day)
-                dao.save(day.slot(java.time.LocalDate.now(clock).toEpochDay()))
+                if (draft.plan.enabled != false)
+                    dao.save(day.slot(java.time.LocalDate.now(clock).toEpochDay()))
                 items.forEachIndexed { index, item ->
                     require(item.goal.valid())
                     dao.save(item.copy(pos = index))
@@ -117,6 +131,7 @@ constructor(
         day: WorkoutPlanDay? = null,
         copy: WorkoutSession? = null,
         selection: List<String>? = null,
+        readiness: String? = null,
     ) =
         db.withTransaction {
             val data = dao.read()
@@ -128,6 +143,9 @@ constructor(
                     start = clock.millis(),
                 )
             dao.save(session)
+            require(readiness == null || readiness in listOf("Fit", "Normal", "Wenig Energie"))
+            if (readiness != null)
+                changeOptions { it.copy(checkins = it.checkins + (session.id to readiness)) }
             if (copy != null) {
                 data
                     .movesOf(copy.id)
@@ -155,7 +173,9 @@ constructor(
                 chosen.forEach {
                     populate(
                         data,
-                        WorkoutSessionExercise(session.id, it.exercise, it.pos, it.goal),
+                        data.equipment(it.exercise, it.goal).let { (id, g) ->
+                            WorkoutSessionExercise(session.id, id, it.pos, g)
+                        },
                         day.id,
                     )
                 }
@@ -239,13 +259,25 @@ constructor(
         db.withTransaction {
             val data = dao.read()
             require(data.live?.id == session)
-            if (replace != null) dao.delete(replace)
-            val pos = replace?.pos ?: ((data.movesOf(session).maxOfOrNull { it.pos } ?: -1) + 1)
-            populate(
-                data,
-                WorkoutSessionExercise(session, exercise, pos, replace?.goal ?: Target()),
-                data.live?.day,
-            )
+            val old = replace?.let { data.setsOf(it.id) }.orEmpty()
+            if (replace != null) require(replace.session == session && replace in data.moves)
+            val split = old.any { it.confirmed }
+            val goal = replace?.goal ?: Target()
+            val adjusted =
+                if (split) {
+                    val rest = old.filterNot { it.confirmed }
+                    require(rest.isNotEmpty())
+                    rest.forEach { dao.delete(it) }
+                    goal.copy(count = rest.count { it.kind == WORK }.coerceIn(1, 30))
+                } else {
+                    if (replace != null) dao.delete(replace)
+                    goal
+                }
+            val pos =
+                replace?.pos?.takeUnless { split }
+                    ?: ((data.movesOf(session).maxOfOrNull { it.pos } ?: -1) + 1)
+            val (id, g) = data.equipment(exercise, adjusted)
+            populate(data, WorkoutSessionExercise(session, id, pos, g), data.live?.day)
         }
 
     suspend fun confirm(row: WorkoutSet) {
@@ -263,20 +295,21 @@ constructor(
                 val until =
                     if (move.goal.seconds == 0 || row.kind == SUPER) 0L
                     else clock.millis() + move.goal.seconds * 1000L
-                dao.save(session.copy(pause = until))
+                dao.save(session.copy(pause = until, timerId = uid(), timerStart = clock.millis()))
                 data
                     .setsOf(move.id)
                     .filter { !it.confirmed && it.pos > row.pos && it.kg == 0.0 }
                     .forEach { dao.save(it.copy(kg = row.kg, reps = row.reps)) }
                 until
             }
-        if (next != null) scheduleRest(context, next)
+        if (next != null) syncRest(context, db)
     }
 
-    suspend fun pause(until: Long = 0) {
-        db.withTransaction { dao.read().live?.let { dao.save(it.copy(pause = until)) } }
-        scheduleRest(context, until)
-    }
+    suspend fun removeSession(session: WorkoutSession) =
+        db.withTransaction {
+            dao.delete(session)
+            changeOptions { it.copy(checkins = it.checkins - session.id) }
+        }
 
     suspend fun notes(id: String, text: String) =
         db.withTransaction {
@@ -318,7 +351,7 @@ constructor(
                 session.copy(end = maxOf(session.start, clock.millis()), active = null, pause = 0)
             )
         }
-        scheduleRest(context, 0)
+        syncRest(context, db)
         checkEvents(context, db, clock)
     }
 
@@ -330,14 +363,15 @@ constructor(
         val light = profile.pendingLight ?: return
         context.preferences.edit { it[lightKey] = light }
         context.getSystemService(android.app.NotificationManager::class.java).cancelAll()
-        scheduleRest(context, state.live?.pause ?: 0)
+        syncRest(context, db)
         reminders(context, state.notifications.enabled)
         dao.save(profile.copy(pendingLight = null))
     }
 
     suspend fun backupSnapshot(): Snapshot {
         val snapshot = dao.read()
-        val light = snapshot.profile?.pendingLight ?: (context.preferences.data.first()[lightKey] ?: false)
+        val light =
+            snapshot.profile?.pendingLight ?: (context.preferences.data.first()[lightKey] ?: false)
         return snapshot.copy(
             light = light,
             profiles = snapshot.profiles.map { it.copy(pendingLight = null) },
@@ -356,13 +390,19 @@ constructor(
                             "new"
                         else "later",
                 )
-        val missing = catalog.filter { base -> data.exercises.none { it.id == base.id } }
+        val known = data.exercises.map { it.id }.toSet()
+        val missing = catalog.filterNot { it.id in known }
         dao.restore(
             data.copy(
                 exercises = data.exercises + missing,
+                sessions =
+                    data.sessions.map {
+                        if (it.pause > 0) it.copy(pause = 0, timerId = null, timerStart = null)
+                        else it
+                    },
                 profiles = listOf(initial.copy(pendingLight = data.light)),
                 weeks = data.weeks.ifEmpty { listOf(WeekGoal(today, data.weekly)) },
-                schedule = data.schedule.ifEmpty { data.days.map { it.slot(today) } },
+                schedule = data.schedule.ifEmpty { data.activeDays.map { it.slot(today) } },
             )
         )
         recoverPreferences()
@@ -371,6 +411,19 @@ constructor(
 
 fun Snapshot.validate(today: LocalDate = LocalDate.now()) {
     val now = today.toEpochDay()
+    require(days.all { it.minute == null || it.minute in 0..1439 })
+    require(sessions.all { it.pause >= 0 })
+    val settings42 = options
+    require(
+        settings42.machines.all { (id, m) ->
+            m.step in .01..100.0 &&
+                exercises.any { it.id == id } &&
+                exercises.any { it.id == m.base } &&
+                m.name.isNotBlank()
+        }
+    )
+    require(settings42.preferred.all { (base, id) -> settings42.machines[id]?.base == base })
+    settings42.challenges.forEach { challenge(it) }
     require(profiles.size <= 1 && goals.size <= 1 && settings.size <= 1)
     require(
         profiles.all {
@@ -459,7 +512,7 @@ fun Snapshot.validate(today: LocalDate = LocalDate.now()) {
             if (row.confirmed) !move.skipped else sessionById[move.session]?.end == null
         }
     )
-    require(version == 3 && sessions.count { it.end == null } <= 1)
+    require(version == 4 && sessions.count { it.end == null } <= 1)
     require(
         sessions.all {
             it.name.isNotBlank() &&
@@ -546,8 +599,8 @@ fun decodeBackup(text: String): Snapshot {
     )
     val newFields = listOf("profiles", "phases", "weights", "weeks", "schedule", "decisions")
     val version = tree["version"].toString().toInt()
-    require(version == 2 || version == 3)
-    if (version == 3) require(tree.keys.containsAll(newFields))
+    require(version in 2..4)
+    if (version >= 3) require(tree.keys.containsAll(newFields))
     else require(newFields.none { it in tree })
     val decoded = backupFormat.decodeFromJsonElement(Snapshot.serializer(), tree)
     require(decoded.profile?.pendingLight == null)
@@ -556,10 +609,26 @@ fun decodeBackup(text: String): Snapshot {
     require(
         backupFormat.parseToJsonElement(decoded.backup()).let { encoded ->
             encoded is kotlinx.serialization.json.JsonObject &&
-                tree.all { (k, v) -> encoded[k] == v }
+                tree.all { (k, v) ->
+                    val added =
+                        when (k) {
+                            "sessions" -> listOf("timerId", "timerStart")
+                            "settings" -> listOf("extra")
+                            "days" -> listOf("minute")
+                            "plans" -> listOf("enabled")
+                            else -> emptyList()
+                        }
+                    if (version < 4 && added.isNotEmpty())
+                        JsonArray(
+                            v.jsonArray.map { row ->
+                                JsonObject(added.associateWith { JsonNull } + row.jsonObject)
+                            }
+                        ) == encoded[k]
+                    else encoded[k] == v
+                }
         }
     )
-    return decoded.copy(version = 3).also { it.validate() }
+    return decoded.copy(version = 4).also { it.validate() }
 }
 
 fun Snapshot.csv() = buildString {

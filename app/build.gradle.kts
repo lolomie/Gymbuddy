@@ -9,13 +9,13 @@ plugins {
 
 android {
     namespace = "de.gymos"
-    compileSdk = 35
+    compileSdk = 36
     defaultConfig {
         applicationId = "de.gymos"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "3.0.2"
+        versionCode = 8
+        versionName = "4.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true }
@@ -42,6 +42,7 @@ dependencies {
     ksp("androidx.room:room-compiler:2.7.1")
     implementation("com.google.dagger:hilt-android:2.56.2")
     ksp("com.google.dagger:hilt-compiler:2.56.2")
+    implementation("androidx.health.connect:connect-client:1.1.0")
     implementation("androidx.work:work-runtime-ktx:2.10.1")
     implementation("androidx.datastore:datastore-preferences:1.1.7")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
