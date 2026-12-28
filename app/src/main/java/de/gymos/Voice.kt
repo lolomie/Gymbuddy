@@ -244,6 +244,14 @@ fun Analysis.category(result: WorkoutSession? = null): Int {
         history.first().start.date(zone) <= today.minusDays(14) -> 4
         tip?.reason == Advice.ONE &&
             tip.last.reps.sumOf { (tip.last.goal.high - it).coerceAtLeast(0) } == 1 -> 16
+        data.planUndo.isNotEmpty() -> 15
+        data.profile?.budget?.let { budget ->
+            budget > 0 &&
+                data.reductions().isNotEmpty() &&
+                data.activeDays.sumOf { day ->
+                    data.targetsOf(day.id).sumOf { it.goal.minutes() }
+                } > budget
+        } == true -> 15
         impulse().title.startsWith("Gleiche") -> 8
         next?.first == today -> 1
         today.dayOfWeek.value == 1 -> 9
@@ -288,25 +296,20 @@ fun Analysis.reading(result: WorkoutSession? = null, category: Int = category(re
                         (seed % pool.size + it) % pool.size
                 }
                 .first()
+    val longPool =
+        listOf(page[5 + style * 5]) +
+            if (style != 0 && legacy != null) listOf(legacy[9 + style]) else emptyList()
+    val longChoice = (seed / 3) % longPool.size
     val title =
         when (o.intensity) {
             "Intensiv" -> page.first().uppercase()
             "Mild" -> "Dein Impuls"
             else -> page.first()
         }
-    return Reading(
-        category,
-        key,
-        "$stamp:$choice",
-        title,
-        pool[choice],
-        if (style != 0 && legacy != null && seed % 2 == 0) legacy[9 + style]
-        else page[5 + style * 5],
-    )
+    return Reading(category, key, "$stamp:$choice", title, pool[choice], longPool[longChoice])
 }
 
-fun Analysis.voice(): Impulse {
-    val r = reading()
+fun Analysis.voice(r: Reading = reading()): Impulse {
     val tip = if (r.category in listOf(1, 8, 16)) plannedTip() else null
     if (tip != null) {
         val saved = pending(next!!.second.id, tip.exercise, tip.last.goal)

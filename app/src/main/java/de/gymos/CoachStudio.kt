@@ -9,6 +9,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.*
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlinx.coroutines.*
 
 @Composable
@@ -244,23 +247,47 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
 
 @Composable
 fun MonthReview(a: Analysis, close: () -> Unit) {
-    val start = a.today.withDayOfMonth(1)
-    val from = maxOf(start, a.data.phase?.since?.calendar() ?: start)
-    val all = a.efforts.filter { it.day in from..a.today }
-    val id = a.data.phase?.focus ?: all.lastOrNull()?.exercise
+    val current = YearMonth.from(a.today)
+    var selected by rememberSaveable { mutableStateOf(current.toString()) }
+    val month = minOf(YearMonth.parse(selected), current)
+    val oldest =
+        minOf(
+            current.minusMonths(1),
+            a.history.minOfOrNull { YearMonth.from(it.start.date(a.zone)) } ?: current,
+        )
+    val end = minOf(month.atEndOfMonth(), a.today)
+    val phase =
+        if (month == current) a.data.phase
+        else a.data.phases.filter { it.since <= end.toEpochDay() }.maxByOrNull { it.since }
+    val from = maxOf(month.atDay(1), phase?.since?.calendar() ?: month.atDay(1))
+    val all = a.efforts.filter { it.day in from..end }
+    val id = phase?.focus ?: all.lastOrNull()?.exercise
     val latest = all.lastOrNull { it.exercise == id }
     Sheet("Monatsbilanz", close) {
-        Label(from.short() + " – " + a.today.short())
-        Heading("${all.map{it.session.id}.distinct().size} Einheiten mit Arbeitssätzen", 26)
+        Heading(month.format(DateTimeFormatter.ofPattern("LLLL yyyy", Locale.GERMAN)), 26)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton({ selected = month.minusMonths(1).toString() }, enabled = month > oldest) {
+                Text("Vormonat")
+            }
+            TextButton({ selected = month.plusMonths(1).toString() }, enabled = month < current) {
+                Text("Folgemonat")
+            }
+        }
+        Label(from.short() + " – " + end.short())
+        Heading("${all.map { it.session.id }.distinct().size} Einheiten mit Arbeitssätzen", 26)
         if (latest == null) {
-            Hint("Für deinen Schwerpunkt fehlen in dieser Phase noch Arbeitssätze.")
+            Hint(
+                if (all.isEmpty()) "Keine bestätigten Arbeitssätze in diesem Zeitraum."
+                else "Für deinen Schwerpunkt fehlen in diesem Zeitraum Arbeitssätze."
+            )
             return@Sheet
         }
         Heading(a.data.exercise(latest.exercise).label)
         val rows =
-            a.series(latest.exercise, latest.session.day).filter {
-                it.session.start.date(a.zone) >= from
-            }
+            a.history
+                .asReversed()
+                .filter { it.day == latest.session.day && it.start.date(a.zone) in from..end }
+                .mapNotNull { a.data.attempt(it, latest.exercise) }
         val last = rows.lastOrNull()
         val same =
             rows.filter {

@@ -33,20 +33,19 @@ internal suspend fun Store.adjustPlan(
                 current.targets.toSet() == shown.targets.toSet()
         )
         require(selection.isNotEmpty() && selection.distinctBy { it.id }.size == selection.size)
-        if (undo) require(selection == current.options.previousTargets)
-        else require(current.options.previousTargets.isEmpty())
+        if (undo) require(selection == current.planUndo) else require(current.planUndo.isEmpty())
         selection.forEach { item ->
             require(item.goal.valid() && item.goal.count >= 3)
             if (undo) require(item.reduced() in current.targets)
             else require(item in current.reductions())
             dao.save(if (undo) item else item.reduced())
         }
-        changeOptions { it.copy(previousTargets = if (undo) emptyList() else selection) }
+        dao.savePlanUndo(if (undo) emptyList() else selection)
     }
 
 @Composable
 internal fun PlanReview(d: Snapshot, vm: GymViewModel, close: () -> Unit) {
-    val before = d.options.previousTargets
+    val before = d.planUndo
     val choices = d.reductions()
     var selected by remember(choices) { mutableStateOf(emptySet<String>()) }
     Sheet("Plan anpassen", close) {
@@ -77,10 +76,7 @@ internal fun PlanReview(d: Snapshot, vm: GymViewModel, close: () -> Unit) {
                 )
             Confirm("Rücknahme verwerfen", "Bisherige Änderung behalten und Rücknahme löschen?") {
                 vm.runAction {
-                    changeOptions {
-                        if (it.previousTargets == before) it.copy(previousTargets = emptyList())
-                        else it
-                    }
+                    db.withTransaction { if (dao.read().planUndo == before) dao.clearPlanUndo() }
                 }
             }
             return@Sheet

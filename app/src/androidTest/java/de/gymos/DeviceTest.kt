@@ -28,7 +28,7 @@ class DatabaseTest {
 
     private fun open() =
         Room.databaseBuilder(context, GymDatabase::class.java, name)
-            .addMigrations(migration12, migration23, migration34)
+            .addMigrations(migration12, migration23, migration34, migration45)
             .build()
 
     @After
@@ -213,8 +213,15 @@ class DatabaseTest {
             )
             .use { sql ->
                 for (table in
-                    listOf("Profile", "WeekGoal", "Schedule", "Phase", "Weighing", "Decision")) sql
-                    .execSQL("DROP TABLE $table")
+                    listOf(
+                        "Profile",
+                        "WeekGoal",
+                        "Schedule",
+                        "Phase",
+                        "Weighing",
+                        "Decision",
+                        "PlanUndo",
+                    )) sql.execSQL("DROP TABLE $table")
                 sql.execSQL("DROP TABLE room_master_table")
                 legacyTables(sql)
                 sql.execSQL(
@@ -239,6 +246,64 @@ class DatabaseTest {
         assertTrue(clean.weights.isEmpty())
         assertFalse(clean.light)
         db.close()
+    }
+
+    @Test
+    fun planUndoSurvivesLegacyMigrationAndSettingsReset() = runBlocking {
+        val exercise = catalog.first()
+        val plan = WorkoutPlan("Testplan")
+        val day = WorkoutPlanDay(plan.id, "Testtag", 1)
+        val before = WorkoutPlanExercise(day.id, exercise.id, 0)
+        val session = WorkoutSession("Laufende Einheit")
+        val legacyUndo =
+            backupFormat.encodeToString(
+                kotlinx.serialization.builtins.ListSerializer(WorkoutPlanExercise.serializer()),
+                listOf(before),
+            )
+        val old = open()
+        try {
+            old.dao().save(exercise)
+            old.dao().save(plan)
+            old.dao().save(day)
+            old.dao().save(before.reduced())
+            old.dao().save(session)
+            old.dao()
+                .save(
+                    NotificationSettings(
+                        extra = """{"style":"Mentor","previousTargets":$legacyUndo}"""
+                    )
+                )
+        } finally {
+            old.close()
+        }
+        SQLiteDatabase.openDatabase(
+                context.getDatabasePath(name).path,
+                null,
+                SQLiteDatabase.OPEN_READWRITE,
+            )
+            .use { sql ->
+                sql.execSQL("DROP TABLE PlanUndo")
+                sql.version = 4
+            }
+        val db = open()
+        try {
+            val dao = db.dao()
+            val migrated = dao.read()
+            assertEquals(listOf(before), migrated.planUndo)
+            assertEquals(listOf(before.reduced()), migrated.targets)
+            assertEquals(session, migrated.live)
+            assertEquals("Mentor", migrated.options.style)
+            assertFalse(migrated.notifications.extra!!.contains("previousTargets"))
+
+            dao.clearNotificationSettings()
+            val reset = dao.read()
+            assertEquals(listOf(before), reset.planUndo)
+            assertEquals(Options(), reset.options)
+            dao.restore(decodeBackup(reset.backup()))
+            assertEquals(reset, dao.read())
+        } finally {
+            db.close()
+        }
     }
 
     private fun legacyTables(sql: SQLiteDatabase) {
@@ -325,8 +390,15 @@ class DatabaseTest {
                 sql.execSQL("DROP TABLE Exercise")
                 sql.execSQL("ALTER TABLE old_exercise RENAME TO Exercise")
                 for (table in
-                    listOf("Profile", "WeekGoal", "Schedule", "Phase", "Weighing", "Decision")) sql
-                    .execSQL("DROP TABLE $table")
+                    listOf(
+                        "Profile",
+                        "WeekGoal",
+                        "Schedule",
+                        "Phase",
+                        "Weighing",
+                        "Decision",
+                        "PlanUndo",
+                    )) sql.execSQL("DROP TABLE $table")
                 sql.execSQL("DROP TABLE room_master_table")
                 legacyTables(sql)
                 sql.version = 1

@@ -174,6 +174,13 @@ fun DayResult(stats: Analysis, session: WorkoutSession, vm: GymViewModel) {
                 Label(r.headline)
                 Text(r.short, fontSize = 16.sp, lineHeight = 22.sp)
                 Hint(stats.finishNote(session))
+                var showImpulse by remember(session.id) { mutableStateOf(false) }
+                TextButton({ showImpulse = true }) { Text("Persönlichen Impuls lesen") }
+                if (showImpulse)
+                    Sheet("Persönlicher Impuls", { showImpulse = false }) {
+                        Title(r.headline)
+                        Text(r.long, fontSize = 18.sp, lineHeight = 28.sp)
+                    }
             }
     }
 }

@@ -5,6 +5,9 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.json.*
 
 @Database(
     entities =
@@ -25,8 +28,9 @@ import kotlinx.coroutines.flow.map
             Weighing::class,
             Schedule::class,
             Decision::class,
+            PlanUndo::class,
         ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class GymDatabase : RoomDatabase() {
@@ -51,6 +55,7 @@ abstract class GymDatabase : RoomDatabase() {
                 "Weighing",
                 "Schedule",
                 "Decision",
+                "PlanUndo",
             )
             .map { dao().read() }
 }
@@ -93,6 +98,33 @@ val migration34 = object : Migration(3,4) {
         db.execSQL("ALTER TABLE NotificationSettings ADD COLUMN extra TEXT")
         db.execSQL("ALTER TABLE WorkoutPlan ADD COLUMN enabled INTEGER")
         db.execSQL("ALTER TABLE WorkoutPlanDay ADD COLUMN minute INTEGER")
+    }
+}
+
+@Entity
+data class PlanUndo(val targets: String, @PrimaryKey val id: Int = 1)
+
+// Shared by the database upgrade and imports of old version-4 backups.
+internal fun NotificationSettings.takeLegacyPlanUndo(): Pair<NotificationSettings, List<WorkoutPlanExercise>> {
+    val json = extra?.let { backupFormat.parseToJsonElement(it).jsonObject } ?: return this to emptyList()
+    val legacy = json["previousTargets"] ?: return this to emptyList()
+    return copy(extra = JsonObject(json - "previousTargets").toString()) to
+        backupFormat.decodeFromJsonElement<List<WorkoutPlanExercise>>(legacy)
+}
+
+val migration45 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE PlanUndo (`targets` TEXT NOT NULL, `id` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+        val settings = db.query("SELECT extra FROM NotificationSettings WHERE id = 1").use {
+            if (it.moveToFirst()) NotificationSettings(extra = it.getString(0)) else null
+        }
+        val (clean, legacy) = settings?.takeLegacyPlanUndo() ?: return
+        if (legacy.isNotEmpty()) {
+            db.execSQL("INSERT INTO PlanUndo (id, targets) VALUES (1, ?)", arrayOf(backupFormat.encodeToString(legacy)))
+        }
+        if (clean != settings) {
+            db.execSQL("UPDATE NotificationSettings SET extra = ? WHERE id = 1", arrayOf(clean.extra))
+        }
     }
 }
 
@@ -239,6 +271,19 @@ abstract class GymDao {
 
     @Query("DELETE FROM NotificationLog") abstract suspend fun clearNotificationLog()
 
+    @Query("SELECT * FROM PlanUndo WHERE id = 1")
+    abstract suspend fun planUndo(): PlanUndo?
+
+    @Upsert abstract suspend fun save(row: PlanUndo)
+
+    @Query("DELETE FROM PlanUndo")
+    abstract suspend fun clearPlanUndo()
+
+    open suspend fun savePlanUndo(targets: List<WorkoutPlanExercise>) {
+        if (targets.isEmpty()) clearPlanUndo()
+        else save(PlanUndo(backupFormat.encodeToString(targets)))
+    }
+
     @Transaction
     open suspend fun read() =
         Snapshot(
@@ -258,6 +303,7 @@ abstract class GymDao {
             weights = weights(),
             schedule = schedule(),
             decisions = decisions(),
+            planUndo = planUndo()?.let { backupFormat.decodeFromString<List<WorkoutPlanExercise>>(it.targets) }.orEmpty(),
         )
 
     @Transaction
@@ -275,6 +321,7 @@ abstract class GymDao {
         clearWeighing()
         clearSchedule()
         clearDecision()
+        clearPlanUndo()
 
         insertProfile(data.profiles)
         insertPhase(data.phases)
@@ -293,5 +340,6 @@ abstract class GymDao {
         insertUserGoal(data.goals)
         insertNotificationSettings(data.settings)
         insertNotificationLog(data.logs)
+        savePlanUndo(data.planUndo)
     }
 }

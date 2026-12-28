@@ -1,5 +1,6 @@
 package de.gymos
 
+import kotlinx.serialization.json.*
 import org.junit.*
 import org.junit.Assert.*
 
@@ -37,6 +38,31 @@ class V5Test {
                     Question("Motiviere mich"),
                 )
                 .text,
+        )
+    }
+
+    @Test
+    fun fullVoiceCorpusCanBeSelected() {
+        val short = mutableSetOf<String>()
+        val long = mutableSetOf<String>()
+        for (persona in personas.take(3)) {
+            val stats = f.analysis(f.options(Options(style = persona, memory = false)))
+            for (category in edition.indices) for (index in 0..100) {
+                val result = f.sessions.first().copy(id = "sample-$index")
+                val reading = stats.reading(result, category)
+                short += reading.short
+                long += reading.long
+            }
+        }
+        assertEquals(
+            voices.flatMap { it.take(10) }.toSet() +
+                edition.flatMap { it.drop(1).filterIndexed { index, _ -> index % 5 != 4 } },
+            short,
+        )
+        assertEquals(
+            voices.flatMap { it.drop(10) }.toSet() +
+                edition.flatMap { it.drop(1).filterIndexed { index, _ -> index % 5 == 4 } },
+            long,
         )
     }
 
@@ -130,15 +156,28 @@ class V5Test {
                 topic = "Bilanz",
                 seen = mapOf(pick.key to listOf(pick.token)),
                 taste = mapOf(pick.key + "-0" to -1),
-                previousTargets = listOf(before),
             )
-        val preview = f.options(options).copy(targets = listOf(reduced))
+        val preview = f.options(options).copy(targets = listOf(reduced), planUndo = listOf(before))
         assertTrue(preview.reductions().isEmpty())
         val restored = decodeBackup(preview.backup())
         assertEquals(options, restored.options)
-        assertEquals(restored.targets.single(), restored.options.previousTargets.single().reduced())
+        assertEquals(restored.targets.single(), restored.planUndo.single().reduced())
         assertEquals(f.sets, restored.sets)
         assertEquals(f.sessions, restored.sessions)
+        val optionsJson = backupFormat.parseToJsonElement(preview.notifications.extra!!).jsonObject
+        val oldExtra =
+            JsonObject(
+                optionsJson +
+                    ("previousTargets" to backupFormat.encodeToJsonElement(listOf(before)))
+            )
+        val oldSnapshot =
+            preview.copy(
+                planUndo = emptyList(),
+                settings = listOf(preview.notifications.copy(extra = oldExtra.toString())),
+            )
+        val fromLegacy = decodeBackup(oldSnapshot.backup())
+        assertEquals(preview, fromLegacy)
+        assertEquals(listOf(before), restored.copy(settings = emptyList()).planUndo)
     }
 
     @Test

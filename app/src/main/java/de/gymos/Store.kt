@@ -413,6 +413,8 @@ fun Snapshot.validate(today: LocalDate = LocalDate.now()) {
     val now = today.toEpochDay()
     require(days.all { it.minute == null || it.minute in 0..1439 })
     require(sessions.all { it.pause >= 0 })
+    require(planUndo.distinctBy { it.id }.size == planUndo.size)
+    require(planUndo.all { it.goal.valid() && it.goal.count >= 3 })
     val settings42 = options
     require(
         settings42.machines.all { (id, m) ->
@@ -628,7 +630,14 @@ fun decodeBackup(text: String): Snapshot {
                 }
         }
     )
-    return decoded.copy(version = 4).also { it.validate() }
+    val settings = decoded.settings.map { it.takeLegacyPlanUndo() }
+    val legacyUndo = settings.flatMap { it.second }
+    require(decoded.planUndo.isEmpty() || legacyUndo.isEmpty() || decoded.planUndo == legacyUndo)
+    return decoded.copy(
+        version = 4,
+        settings = settings.map { it.first },
+        planUndo = decoded.planUndo.ifEmpty { legacyUndo },
+    ).also { it.validate() }
 }
 
 fun Snapshot.csv() = buildString {

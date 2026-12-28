@@ -53,7 +53,7 @@ object Storage {
     @Singleton
     fun provide(@ApplicationContext context: Context): GymDatabase =
         Room.databaseBuilder(context, GymDatabase::class.java, "gym.db")
-            .addMigrations(migration12, migration23, migration34)
+            .addMigrations(migration12, migration23, migration34, migration45)
             .addCallback(
                 object : androidx.room.RoomDatabase.Callback() {
                     override fun onOpen(db: androidx.sqlite.db.SupportSQLiteDatabase) {

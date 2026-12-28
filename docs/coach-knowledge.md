@@ -18,7 +18,7 @@ Analysis, Mentor und Forecast bleiben maßgeblich. Volumen ist die Summe der erf
 
 Der Fragevergleich verlangt gleiche Ziele, Last, vollständige Versuche und gleiche RIR-Folge. Unbekannte Reserve wird ausdrücklich benannt. Drei gleichartige Folgen mit ausreichend kurzen Abständen zeigen gleichbleibende Leistung, keine belegte Ursache. Ein Szenario nutzt strengthForecast mit bis zu vier Versuchen. Für eine Steigerung sind die strengeren Bedingungen der bestehenden Planempfehlung entscheidend. Ein vorgeschlagenes Gewicht wird nie als tatsächlich trainiert gespeichert.
 
-„Plan anpassen“ bietet je aktivem Tag die letzte geeignete Übung außerhalb des Schwerpunkts mit mindestens drei Sätzen an. Eine Auswahl reduziert je einen Satz. Nur nach Bestätigung, bei unverändertem Stand und ohne Live-Einheit schreiben. Eine Rücknahme ist gespeichert, bis sie ausgeführt oder ausdrücklich verworfen wird. Historische Sätze bleiben unverändert.
+„Plan anpassen“ bietet je aktivem Tag die letzte geeignete Übung außerhalb des Schwerpunkts mit mindestens drei Sätzen an. Eine Auswahl reduziert je einen Satz. Nur nach Bestätigung, bei unverändertem Stand und ohne Live-Einheit schreiben. Eine Rücknahme liegt in einer eigenen lokalen Tabelle, unabhängig von den Einstellungen. Sie bleibt bis zur Ausführung oder ausdrücklichen Löschung gespeichert. Das Backup übernimmt sie über ein optionales Feld. Ein älterer App-Stand kann dieses Feld nicht lesen. Historische Sätze bleiben unverändert.
 
 ## Gedächtnis und Sprache
 
@@ -26,4 +26,4 @@ Beast, Strategist, Mentor oder Mix wählen. Alte Stile Direkt, Sachlich und Ruhi
 
 „Vorlieben merken“ deaktiviert die Nutzung des Auswahlverlaufs und die Personalisierung der Fragevorschläge. Bewertungen lassen sich einzeln entfernen. Zurücksetzen löscht Vorlieben, Erfahrungsangabe, Thema und Impulsverlauf. Trainingshistorie, Geräte und Entscheidungen bleiben erhalten. Die Angaben sind Bestandteil der lokalen Sicherung.
 
-[Redaktionsregister](impulse-5.0.tsv) über python3 tools/check_voice.py erzeugen. 204 kurze und 51 längere neue Texte plus 120 kurze und 24 längere bestehende Texte. Eindeutigkeit und Struktur geprüft. Keine vollständige semantische Einzelprüfung, kein Versprechen, dass ähnlich klingende Texte ausbleiben. Der Kontext „Plan anpassen“ ist im Register vorhanden, aber nicht Teil der automatischen Tageswahl.
+[Redaktionsregister](impulse-5.0.tsv) über python3 tools/check_voice.py erzeugen. 204 kurze und 51 längere neue Texte plus 120 kurze und 24 längere bestehende Texte. Eindeutigkeit und Struktur geprüft. Keine vollständige semantische Einzelprüfung, kein Versprechen, dass ähnlich klingende Texte ausbleiben. Der Kontext „Plan anpassen“ wird bei einer offenen Rücknahme oder bei überschrittenem Zeitbudget mit einer möglichen Satzreduktion eingesetzt. Heute und Trainingsabschluss bieten die Langfassung auf Wunsch direkt an.

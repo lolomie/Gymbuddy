@@ -2,6 +2,8 @@ package de.gymos
 
 import androidx.room.*
 import java.util.UUID
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 fun uid() = UUID.randomUUID().toString()
@@ -228,6 +230,9 @@ data class Snapshot(
     val decisions: List<Decision> = emptyList(),
     val version: Int = 4,
     val light: Boolean = false,
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val planUndo: List<WorkoutPlanExercise> = emptyList(),
 ) {
     val live
         get() = sessions.singleOrNull { it.end == null }

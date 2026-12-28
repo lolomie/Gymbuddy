@@ -162,9 +162,10 @@ fun Overview(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit, open: (String
     val done = stats.history.firstOrNull { it.start.date(stats.zone) == stats.today }
     val next = stats.next
     val rest = live == null && done == null && next != null && next.first > stats.today
+    var showImpulse by remember { mutableStateOf(false) }
     val empty = live == null && done == null && next == null && stats.history.isEmpty()
     val reading = keepReading(stats, vm)
-    val note = remember(stats) { stats.voice() }
+    val note = stats.voice(reading)
     Column {
         Title("Heute")
         Hint(stats.today.format(DateTimeFormatter.ofPattern("EEEE, d. MMMM", Locale.GERMAN)))
@@ -214,11 +215,7 @@ fun Overview(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit, open: (String
                             Hint(
                                 "${data.movesOf(live.id).sumOf{data.setsOf(it.id).count{r->r.confirmed}}} bestätigte Sätze"
                             )
-                        else if (done != null)
-                            Hint(
-                                reading.short.takeIf { data.options.quotes }
-                                    ?: "Einheit gespeichert"
-                            )
+                        else if (done != null) Hint("Einheit gespeichert")
                         else
                             next?.second?.let { day ->
                                 val items = data.targetsOf(day.id)
@@ -245,21 +242,32 @@ fun Overview(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit, open: (String
                 else -> vm.runAction({ go(1) }) { start(next?.second) }
             }
         }
+    if (!empty) {
+        Panel(Modifier.clickable { vm.destination.value = "gymos.calendar" }) { WeekStrip(stats) }
+    }
+    if (data.options.quotes) {
+        Surface(
+            Modifier.fillMaxWidth().clickable { showImpulse = true },
+            shape = rounded,
+            color = Raised,
+        ) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Label("✦  Dein Coach")
+                Heading(note.title, 18)
+                Text(reading.short, fontSize = 16.sp, lineHeight = 22.sp)
+            }
+        }
+        if (showImpulse)
+            Sheet("Persönlicher Impuls", { showImpulse = false }) {
+                Title(note.title)
+                Text(reading.long, fontSize = 18.sp, lineHeight = 28.sp)
+            }
+    }
     if (empty) {
         TextButton({ vm.runAction({ go(1) }) { start() } }, Modifier.fillMaxWidth()) {
             Text("Freies Training starten")
         }
         return
-    }
-    Panel(Modifier.clickable { vm.destination.value = "gymos.calendar" }) { WeekStrip(stats) }
-    if (data.options.quotes && done == null) {
-        Surface(Modifier.fillMaxWidth().clickable { go(2) }, shape = rounded, color = Raised) {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                Label("✦  Dein Coach")
-                Heading(note.title, 18)
-                Text(note.brief, fontSize = 16.sp, lineHeight = 22.sp)
-            }
-        }
     }
     if (rest)
         Route("Woche ansehen", "Nächste Einheit · " + next!!.second.name) {
@@ -301,7 +309,7 @@ fun Coach(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit) {
     }
     var panel by remember { mutableStateOf("") }
     val reading = keepReading(stats, vm)
-    val note = remember(stats) { stats.voice() }
+    val note = stats.voice(reading)
     if (data.live != null)
         CoachFace(
             "Deine Einheit läuft.",
@@ -373,7 +381,7 @@ fun Coach(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit) {
         Route("Monatsbilanz") { panel = "Monat" }
         Route(
             "Plan anpassen",
-            if (data.options.previousTargets.isEmpty()) "Zeitbudget prüfen" else "Rücknahme prüfen",
+            if (data.planUndo.isEmpty()) "Zeitbudget prüfen" else "Rücknahme prüfen",
         ) {
             panel = "Plan"
         }
@@ -399,7 +407,8 @@ fun Coach(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit) {
                 }
                 Title(note.title)
                 Text(note.brief)
-                Text(note.detail, fontSize = 18.sp, lineHeight = 28.sp)
+                if (note.brief != reading.short) Text(reading.short)
+                Text(reading.long, fontSize = 18.sp, lineHeight = 28.sp)
                 if (data.options.memory) {
                     val k = reading.key + "-" + reading.token.substringAfterLast(':')
                     Choices(

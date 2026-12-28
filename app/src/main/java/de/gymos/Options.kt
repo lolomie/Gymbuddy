@@ -13,7 +13,6 @@ data class Options(
     val vision: String = "",
     val reviewDay: Long? = null,
     val style: String = "Direkt",
-    val previousTargets: List<WorkoutPlanExercise> = emptyList(),
     val intensity: String = "Normal",
     val memory: Boolean = true,
     val seen: Map<String, List<String>> = emptyMap(),

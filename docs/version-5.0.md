@@ -1,5 +1,7 @@
 # GYM.OS 5.0
 Ausgangsstand work 0706f9e, Version 4.2 (8). main e148d3f ist älter. Baseline-Build, Lint und JVM-Tests erfolgreich, Gradle nutzte vorhandene Ergebnisse.
+Nachtrag zum aktuellen 5.0-Stand. Room-Schema 5 übernimmt frühere Planrücknahmen in eine eigene Tabelle. Der Monatsrückblick unterstützt Vormonate. Kurzimpuls und Langfassung sind auf Heute, im Coach und im Abschluss verfügbar. EXIF-Daten werden über AndroidX gelesen. Die folgenden Prüfergebnisse beschreiben den ursprünglichen 5.0-Build.
+
 |Lücke|Umsetzung|Prüfung|
 |---|---|---|
 |Starre Tagesimpulse|Situations- und Stilwahl mit lokalem Gedächtnis|Auswahl, Regression, Schutzfälle|
