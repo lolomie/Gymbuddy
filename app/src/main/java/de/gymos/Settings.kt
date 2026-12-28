@@ -173,7 +173,7 @@ fun Settings(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit, close: 
         sections.forEachIndexed { i, item ->
             if (i == 4) Integrations(data, vm) else Route(item, details[i]) { section = item }
         }
-        Hint("GYM.OS 4.2  ·  Lokal auf diesem Gerät")
+        Hint("GYM.OS 5.0  ·  Lokal auf diesem Gerät")
         if (section.isNotBlank())
             Sheet(section, { section = "" }) {
                 when (section) {
@@ -215,10 +215,10 @@ fun Settings(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit, close: 
                         }
                         if (data.options.quotes) {
                             Label("Motivationsstil")
-                            Choices(listOf("Direkt", "Ruhig", "Sachlich"), data.options.style) {
-                                value ->
+                            Choices(personas, data.options.persona) { value ->
                                 vm.runAction { changeOptions { it.copy(style = value) } }
                             }
+                            VoiceControls(data, vm)
                         }
                     }
                     sections[2] -> {

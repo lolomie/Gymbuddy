@@ -227,6 +227,9 @@ class BlueprintTest {
                         "49" -> CalendarWeek(a, vm) {}
                         "55" -> ImportSheet(data, vm, "") {}
                         "57" -> ImportSheet(data, vm, "{}") {}
+                        "chat" -> Ask(a, vm, {}, {})
+                        "memory" -> Memory(a, vm) {}
+                        "month" -> MonthReview(a) {}
                         "58" -> Settings(data, vm, {}, {})
                         "01",
                         "02",
@@ -361,6 +364,15 @@ class BlueprintTest {
                             .performScrollTo()
                             .performClick()
                 }
+                "chat" -> {
+                    compose.onNodeWithText("Wie lief mein Training?").performClick()
+                    compose.waitUntil(30000) {
+                        compose
+                            .onAllNodesWithText("Grundlage ansehen")
+                            .fetchSemanticsNodes()
+                            .isNotEmpty()
+                    }
+                }
                 "31" -> compose.onNodeWithText("Coach").performClick()
                 "40",
                 "68" -> compose.onNodeWithText("Fortschritt").performClick()
@@ -372,7 +384,7 @@ class BlueprintTest {
             val file =
                 java.io.File(
                     c.filesDir,
-                    "screen-" + id + (if (bright) "-light" else "-dark") + ".png",
+                    "v5-" + id + (if (bright) "-light" else "-dark") + ".png",
                 )
             file.outputStream().use {
                 check(img.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))

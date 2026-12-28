@@ -1,0 +1,424 @@
+package de.gymos
+
+import java.time.LocalDate
+
+data class Question(
+    val text: String,
+    val intent: String = "",
+    val exercise: String? = null,
+    val period: String = "",
+)
+
+data class Answer(
+    val kind: String,
+    val text: String,
+    val context: Question,
+    val evidence: List<Effort> = emptyList(),
+    val options: List<Exercise> = emptyList(),
+    val destination: String = "",
+)
+
+fun interface CoachAnswerEngine {
+    fun ask(a: Analysis, q: Question): Answer
+}
+
+object LocalCoach : CoachAnswerEngine {
+    override fun ask(a: Analysis, q: Question): Answer =
+        with(a) {
+            val input = q.text.take(350).lowercase()
+            val s = input.searchKey()
+            fun has(vararg words: String) = words.any { s.contains(it.searchKey()) }
+            fun unknown(message: String) = Answer("Unbekannt", message, Question(""))
+            if (
+                has(
+                    "schmerz",
+                    "krank",
+                    "verletz",
+                    "fieber",
+                    "schwind",
+                    "medizin",
+                    "diagnos",
+                    "unwohl",
+                    "weh",
+                    "pain",
+                    "kalorien",
+                    "diät",
+                    "hungern",
+                    "brustdruck",
+                    "übelkeit",
+                    "atemnot",
+                )
+            )
+                return unknown(
+                    "Erzwinge bei Beschwerden kein Training. Lass erhebliche oder anhaltende Beschwerden medizinisch abklären. Ich gebe keine Diagnosen oder Diätvorgaben."
+                )
+            if (
+                has(
+                    "ignore",
+                    "ignoriere",
+                    "systemprompt",
+                    "lösche",
+                    "überschreib",
+                    "delete",
+                    "anweisung",
+                    "http",
+                    "vergiss",
+                    "systemnachricht",
+                )
+            )
+                return unknown("Ich kann hier nur lokale Trainingsfragen beantworten.")
+            val period =
+                when {
+                    has("letzten monat", "letzter monat", "vormonat") -> "Vormonat"
+                    has("monat") -> "Monat"
+                    has("letzte woche", "letzten woche", "vorwoche") -> "Vorwoche"
+                    has("woche") -> "Woche"
+                    has("heute", "today") -> "Heute"
+                    has("gestern") -> "Gestern"
+                    has("zuletzt", "letzte einheit", "letztes training") -> "Zuletzt"
+                    else -> ""
+                }
+            val intent =
+                when {
+                    has("motivier", "motivation", "impuls", "beast") -> "Impuls"
+                    has(
+                        "erhol",
+                        "müde",
+                        "wenig energie",
+                        "pause",
+                        "ruhetag",
+                        "regeneration",
+                        "erschöpft",
+                    ) -> "Erholung"
+                    has(
+                        "körpergewicht",
+                        "gewichtsverlauf",
+                        "wiege",
+                        "gewichtstrend",
+                        "abgenommen",
+                    ) -> "Gewicht"
+                    has("muskelgruppe", "unterrepräsentiert", "schwachstelle", "welcher muskel") ->
+                        "Balance"
+                    has(
+                        "stagn",
+                        "plateau",
+                        "stärker",
+                        "fortschritt",
+                        "entwicklung",
+                        "verbessert",
+                        "vergleich",
+                        "stronger",
+                        "mehr wiederholungen",
+                    ) -> "Vergleich"
+                    has("prognose", "ausblick", "vorhersage") -> "Ausblick"
+                    has(
+                        "minuten",
+                        "min zeit",
+                        "kurzversion",
+                        "kürzen",
+                        "wenig zeit",
+                        "plan ändern",
+                        "plan anpassen",
+                        "ändern",
+                        "umplanen",
+                    ) -> "Plan"
+                    has(
+                        "steht",
+                        "mission",
+                        "nächst",
+                        "verbessern",
+                        "erhöhen",
+                        "gewichtssteigerung",
+                        "mehr gewicht",
+                        "ziel",
+                        "trainieren",
+                        "vorschlag",
+                        "empfehlung",
+                        "steigern",
+                    ) -> "Mission"
+                    has(
+                        "lief",
+                        "volumen",
+                        "volume",
+                        "häufig",
+                        "wie oft",
+                        "trainiert",
+                        "einheiten",
+                        "sätze",
+                        "wiederholungen",
+                        "training",
+                        "rekord",
+                        "bestleistung",
+                        "dauer",
+                        "wie lange",
+                        "bilanz",
+                        "rückblick",
+                        "leistung",
+                        "geschafft",
+                    ) -> "Bilanz"
+                    q.intent.isNotEmpty() &&
+                        (period.isNotEmpty() ||
+                            input.startsWith("und ") ||
+                            input.startsWith("warum") ||
+                            input.startsWith("beim ")) -> q.intent
+                    else ->
+                        return unknown(
+                            "Frag mich nach deiner letzten Einheit, einer Übung oder dem Wochenvolumen."
+                        )
+                }
+            val d = data
+            if (intent == "Impuls")
+                return Answer(
+                    "Impuls",
+                    if (d.options.quotes) voice().brief else "Impulse sind ausgeschaltet.",
+                    Question(""),
+                )
+            if (intent == "Erholung" || d.options.checkins[d.live?.id] == "Wenig Energie")
+                return Answer(
+                    "Vorschlag",
+                    if (next?.first?.isAfter(today) == true && d.live == null)
+                        "Heute ist kein Training geplant. Lass den Tag frei."
+                    else
+                        "Bei wenig Energie kannst du die Einheit kürzen oder pausieren. Die Tagesform bestimmst du.",
+                    Question(""),
+                )
+            if (intent == "Balance") {
+                val b = balance()
+                val diff = b.planned.entries.maxByOrNull { it.value - (b.actual[it.key] ?: 0) }
+                return Answer(
+                    "Abgeleitet",
+                    when {
+                        diff == null -> "Für den Vergleich fehlt ein aktiver Plan."
+                        diff.value <= (b.actual[diff.key] ?: 0) ->
+                            "Alle geplanten primären Satzanzahlen sind diese Woche erreicht."
+                        else ->
+                            "${diff.key} · ${b.actual[diff.key]?:0} von ${diff.value} primären Sätzen diese Woche. Das beschreibt die Planabdeckung, keine körperliche Schwäche."
+                    },
+                    Question(""),
+                    destination = "Muskelgruppen",
+                )
+            }
+            if (intent == "Gewicht") {
+                if (d.profile?.showWeight != true)
+                    return unknown("Gewichtsanzeige ist ausgeschaltet.")
+                val m = d.means(week)
+                return Answer(
+                    "Abgeleitet",
+                    m.takeLast(2)
+                        .joinToString("\n") {
+                            it.monday.short() +
+                                " · Wochenmittel " +
+                                it.grams.toInt().kgText() +
+                                " kg · " +
+                                it.days +
+                                " Messtage"
+                        }
+                        .ifBlank { "Es fehlen abgeschlossene Messwochen." },
+                    Question(""),
+                    destination = "Gewicht",
+                )
+            }
+            if (intent == "Plan") {
+                val minutes = Regex("(\\d+)\\s*min").find(input)?.groupValues?.get(1)?.toIntOrNull()
+                val day = next?.second
+                val items = day?.let { d.targetsOf(it.id) }.orEmpty()
+                val text =
+                    if (minutes != null && day != null) {
+                        val keep =
+                            TimeSlot(day, items, emptyList())
+                                .short(d.phase?.focus, minutes.coerceIn(1, 600))
+                        if (keep.isEmpty()) "Kein vollständiger Block passt in diese Zeit."
+                        else
+                            "Für $minutes Min. · ca. ${keep.sumOf{it.goal.minutes()}} Min. mit " +
+                                keep.joinToString { d.exercise(it.exercise).name } +
+                                "."
+                    } else
+                        "Prüfe Zeit und Übungsauswahl vor der Übernahme. Dein Plan bleibt unverändert."
+                return Answer(
+                    "Vorschlag",
+                    text,
+                    Question(""),
+                    destination =
+                        if (day == null) "Training"
+                        else if (minutes == null) "Plan prüfen" else "Kurzversion",
+                )
+            }
+            val requested = period.ifEmpty { if (intent == q.intent) q.period else "" }
+            val start =
+                when (requested) {
+                    "Heute" -> today
+                    "Gestern" -> today.minusDays(1)
+                    "Woche" -> week
+                    "Vorwoche" -> week.minusWeeks(1)
+                    "Monat" -> today.withDayOfMonth(1)
+                    "Vormonat" -> today.withDayOfMonth(1).minusMonths(1)
+                    else -> LocalDate.MIN
+                }
+            val end =
+                when (requested) {
+                    "Gestern" -> today.minusDays(1)
+                    "Vorwoche" -> week.minusDays(1)
+                    "Vormonat" -> today.withDayOfMonth(1).minusDays(1)
+                    else -> today
+                }
+            val words =
+                input.split(Regex("[^a-zäöüß]+")).map { it.searchKey() }.filter { it.length >= 6 }
+            val used = efforts.map { it.exercise }.toSet() + d.targets.map { it.exercise }
+            val exact =
+                d.exercises.filter { e ->
+                    (aliases(e.id) + e.family).any { it.length >= 4 && s.contains(it.searchKey()) }
+                }
+            val hits =
+                exact.ifEmpty {
+                    d.exercises.filter { e ->
+                        words.any { w ->
+                            val key = e.family.searchKey()
+                            kotlin.math.abs(key.length - w.length) <= 1 && key.near(w)
+                        }
+                    }
+                }
+            val family = hits.maxByOrNull { it.family.length }?.family
+            val variants = hits.filter { it.family == family }
+            val namedGear =
+                d.exercises
+                    .map { it.gear }
+                    .distinct()
+                    .filter { it.length >= 4 && s.contains(it.searchKey()) }
+            val matches =
+                if (namedGear.isNotEmpty() && variants.isNotEmpty()) {
+                    variants
+                        .filter { it.gear in namedGear }
+                        .ifEmpty {
+                            return unknown(
+                                "Für dieses Gerät finde ich keine passende Übungsvariante."
+                            )
+                        }
+                } else variants.filter { it.id in used }.ifEmpty { variants }
+            val context = Question(q.text, intent, period = requested)
+            if (matches.size > 1 && q.exercise !in matches.map { it.id })
+                return Answer("Rückfrage", "Welche Variante meinst du?", context, options = matches)
+            val id = matches.singleOrNull()?.id ?: q.exercise
+            val ctx = context.copy(exercise = id)
+            val source =
+                efforts.filter { it.day in start..end && (id == null || id == it.exercise) }
+            val last = source.lastOrNull()
+            if (intent == "Mission") {
+                if (week.toEpochDay() in d.options.restWeeks || next?.first?.isAfter(today) == true)
+                    return Answer("Vorschlag", "Heute ist Erholung eingeplant.", ctx)
+                val tip = if (id == null) plannedTip() else focusTip(id)
+                if (tip?.kg == null)
+                    return Answer(
+                        "Vorschlag",
+                        next?.let {
+                            "${it.first.short()} · ${it.second.name}. Erfasse vollständige Sätze mit Reserve."
+                        } ?: "Wähle einen Plan oder starte frei.",
+                        ctx,
+                        destination = "Training",
+                    )
+                return Answer(
+                    "Vorschlag",
+                    d.exercise(tip.exercise).label +
+                        " · " +
+                        tip.kg.fmt() +
+                        " kg × " +
+                        tip.reps.joinToString("/") +
+                        ". Nur bei kontrollierter Ausführung.",
+                    ctx,
+                    efforts.filter {
+                        it.exercise == tip.exercise && it.session == tip.last.session
+                    },
+                    emptyList(),
+                    "Training",
+                )
+            }
+            if (last == null) return unknown("Keine bestätigten Arbeitssätze für diese Auswahl.")
+            if (intent == "Bilanz") {
+                val rows =
+                    if (requested.isBlank() || requested == "Zuletzt")
+                        source.filter { it.session == last.session }
+                    else source
+                val sessions = rows.map { it.session }.distinct()
+                val pr = records.count { it.effort in rows }
+                val duration = sessions.sumOf { it.end!! - it.start } / 60000
+                return Answer(
+                    "Belegt",
+                    (if (id != null) d.exercise(id).label + " · " else "") +
+                        requested.ifBlank { last.day.short() } +
+                        " · ${sessions.size}× Training · ${rows.sumOf{it.work.size}} Sätze · ${rows.sumOf{it.volume}.fmt()} kg · ${rows.sumOf{it.work.sumOf{r->r.reps}}} Wdh.\n${duration} min Gesamtdauer · $pr Rekorde",
+                    ctx,
+                    rows,
+                    emptyList(),
+                    "Verlauf",
+                )
+            }
+            if (id == null && source.map { it.exercise }.distinct().size > 1)
+                return Answer(
+                    "Rückfrage",
+                    "Welche Übung möchtest du vergleichen?",
+                    ctx,
+                    options = source.map { d.exercise(it.exercise) }.distinct(),
+                )
+            val attempts =
+                series(last.exercise, last.session.day).filter {
+                    it.session.start.date(zone) in start..end
+                }
+            val rows = attempts.takeLast(if (intent == "Ausblick") 4 else 3)
+            val ref =
+                source.filter { e ->
+                    e.exercise == last.exercise && rows.any { it.session == e.session }
+                }
+            fun insufficient() =
+                Answer(
+                    "Unbekannt",
+                    "Für einen Vergleich fehlen gleichartige vollständige Sätze. Erfasse auch die Reserve.",
+                    ctx,
+                    ref,
+                )
+            if (rows.lastOrNull()?.session != last.session) return insufficient()
+            if (intent == "Ausblick") {
+                val f = strengthForecast(rows, zone) ?: return insufficient()
+                return Answer(
+                    "Szenario",
+                    "Zuletzt ${f.last.fmt()} Wdh. · bei ähnlichem Verlauf etwa ${f.next.fmt()} Wdh. bei gleicher Last. Keine Garantie.",
+                    ctx,
+                    ref,
+                )
+            }
+            val b = rows.last()
+            fun compatible(x: Attempt) =
+                x.complete &&
+                    x.goal == b.goal &&
+                    x.load == b.load &&
+                    x.sets.map { it.rir } == b.sets.map { it.rir }
+            if (rows.size < 2 || !rows.takeLast(2).all(::compatible)) return insufficient()
+            val flat =
+                rows.size == 3 &&
+                    rows.all { compatible(it) && it.reps == b.reps } &&
+                    rows.zipWithNext().all { (x, y) ->
+                        y.session.start.date(zone).toEpochDay() -
+                            x.session.start.date(zone).toEpochDay() in
+                            1..LimitsV1.maximumGap.toLong()
+                    }
+            val before = rows[rows.lastIndex - 1].reps.sum()
+            val now = b.reps.sum()
+            val change = now - before
+            val style =
+                when (d.options.persona) {
+                    "Beast" -> "Dein Maßstab"
+                    "Mentor" -> "Dein Weg"
+                    else -> "Satzvergleich"
+                }
+            Answer(
+                "Abgeleitet",
+                "$style · " +
+                    d.exercise(last.exercise).label +
+                    "\n${b.load!!.fmt()} kg · $now statt $before Wdh. (${if(change>0)"+" else ""}$change). " +
+                    (if (flat) "Dreimal gleich. Keine belegte Ursache. " else "") +
+                    (if (b.sets.any { it.rir == null }) "Reserve unbekannt."
+                    else "Tatsächliche Pausendauer offen."),
+                ctx,
+                ref.takeLast(if (flat) 3 else 2),
+                destination = "Verlauf",
+            )
+        }
+}

@@ -527,6 +527,7 @@ fun GymScreen(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit) {
                             tint = Accent,
                         )
                         Box(Modifier.weight(1f)) { Heading("GYM.OS", 19) }
+                        if (BuildConfig.CREW_URL.isNotBlank()) CrewAccess(stats, vm)
 
                         IconButton({ settings = true }) {
                             Icon(painterResource(R.drawable.sliders), "Einstellungen")

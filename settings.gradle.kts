@@ -12,6 +12,8 @@ dependencyResolutionManagement {
         google {
             content {
                 includeGroupByRegex("androidx.*")
+                includeGroup("com.google.firebase")
+                includeGroup("com.google.firebase.encoders")
                 includeGroupByRegex("com\\.android.*")
                 includeGroupByRegex("com\\.google\\.(android|testing).*")
             }

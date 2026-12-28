@@ -163,6 +163,7 @@ fun Overview(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit, open: (String
     val next = stats.next
     val rest = live == null && done == null && next != null && next.first > stats.today
     val empty = live == null && done == null && next == null && stats.history.isEmpty()
+    val reading = keepReading(stats, vm)
     val note = remember(stats) { stats.voice() }
     Column {
         Title("Heute")
@@ -215,7 +216,7 @@ fun Overview(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit, open: (String
                             )
                         else if (done != null)
                             Hint(
-                                stats.finishNote(done).takeIf { data.options.quotes }
+                                reading.short.takeIf { data.options.quotes }
                                     ?: "Einheit gespeichert"
                             )
                         else
@@ -296,9 +297,10 @@ fun Coach(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit) {
     var time by remember { mutableStateOf(false) }
     Column {
         Title("Coach")
-        Hint("Dein nächster Schritt")
+        Label("Nächste Mission")
     }
     var panel by remember { mutableStateOf("") }
+    val reading = keepReading(stats, vm)
     val note = remember(stats) { stats.voice() }
     if (data.live != null)
         CoachFace(
@@ -308,7 +310,7 @@ fun Coach(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit) {
         ) {
             go(1)
         }
-    else if (tip != null) {
+    else if (tip != null && tip.evidence.isNotEmpty()) {
         val name = data.exercise(tip.exercise).name
         CoachFace(
             if (saved != null) "Deine Vormerkung."
@@ -318,7 +320,12 @@ fun Coach(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit) {
                     Advice.RAISE -> "Nächste Stufe."
                     else -> name
                 },
-            name + " · " + stringResource(tip.reason.message),
+            name +
+                " · " +
+                stringResource(tip.reason.message) +
+                "\nZuletzt " +
+                tip.last.sets.joinToString(" / ") { it.reps.toString() } +
+                " Wdh.",
             (saved?.load ?: tip.kg)?.let {
                 it.fmt() + " kg  /  " + (saved?.rows() ?: tip.reps).joinToString(" / ")
             },
@@ -334,6 +341,17 @@ fun Coach(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit) {
         ) {
             go(1)
         }
+    Hint(
+        "${stats.count} / ${data.weeklyOn(stats.today)} Einheiten · ${stats.volume(stats.week).fmt()} kg diese Woche"
+    )
+    Route(
+        "Frag deinen Coach",
+        if (data.options.memory && data.options.topic.isNotBlank())
+            "Zuletzt · " + data.options.topic
+        else "Deine Fragen · lokal beantwortet",
+    ) {
+        panel = "Fragen"
+    }
     Column {
         Label("Deine Vision")
         Heading(
@@ -352,9 +370,21 @@ fun Coach(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit) {
             panel = "Zielpfad"
         }
         if (data.live == null && stats.history.isNotEmpty()) NextWeek(stats, vm)
+        Route("Monatsbilanz") { panel = "Monat" }
+        Route(
+            "Plan anpassen",
+            if (data.options.previousTargets.isEmpty()) "Zeitbudget prüfen" else "Rücknahme prüfen",
+        ) {
+            panel = "Plan"
+        }
+        Route("Coach-Gedächtnis", data.options.persona) { panel = "Gedächtnis" }
         Route("Konstanz & Ausblick") { panel = "Entwicklung" }
     }
     when (panel) {
+        "Fragen" -> Ask(stats, vm, go) { panel = "" }
+        "Monat" -> MonthReview(stats) { panel = "" }
+        "Plan" -> PlanReview(data, vm) { panel = "" }
+        "Gedächtnis" -> Memory(stats, vm) { panel = "" }
         "Persönlicher Impuls" ->
             Sheet(panel, { panel = "" }) {
                 Image(
@@ -370,6 +400,23 @@ fun Coach(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit) {
                 Title(note.title)
                 Text(note.brief)
                 Text(note.detail, fontSize = 18.sp, lineHeight = 28.sp)
+                if (data.options.memory) {
+                    val k = reading.key + "-" + reading.token.substringAfterLast(':')
+                    Choices(
+                        listOf("Mehr davon", "Nicht mein Stil"),
+                        when (data.options.taste[k]) {
+                            1 -> "Mehr davon"
+                            -1 -> "Nicht mein Stil"
+                            else -> ""
+                        },
+                    ) { v ->
+                        vm.runAction {
+                            changeOptions {
+                                it.copy(taste = it.taste + (k to if (v == "Mehr davon") 1 else -1))
+                            }
+                        }
+                    }
+                }
             }
         "Empfehlung" -> if (tip != null) Sheet(panel, { panel = "" }) { TipBody(stats, tip, vm) }
         "Zielpfad" -> Roadmap(stats, vm) { panel = "" }

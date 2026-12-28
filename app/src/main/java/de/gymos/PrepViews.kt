@@ -52,6 +52,7 @@ fun Preparation(stats: Analysis, day: WorkoutPlanDay?, vm: GymViewModel, close: 
                                 )
                         }
             val budget = limit.substringBefore(" ").toInt()
+            if (d.options.quotes) Hint(stats.reading(category = 15).short)
             val keep =
                 TimeSlot(day ?: WorkoutPlanDay("", "", 1), items, emptyList())
                     .short(d.phase?.focus, budget)

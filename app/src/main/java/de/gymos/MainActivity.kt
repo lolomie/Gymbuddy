@@ -66,6 +66,8 @@ object Storage {
 
 @HiltViewModel
 class GymViewModel @Inject constructor(val store: Store) : ViewModel() {
+    internal val crew by lazy { CrewClient(viewModelScope) }
+    internal val showCrew = MutableStateFlow(false)
     val incoming = MutableStateFlow<String?>(null)
     val destination = MutableStateFlow("")
     val message = MutableStateFlow<String?>(null)
@@ -134,6 +136,10 @@ class MainActivity : ComponentActivity() {
 
     private fun route(intent: android.content.Intent) {
         val action = intent.action.orEmpty()
+        if (action == "gymos.crew" && BuildConfig.CREW_URL.isNotEmpty()) {
+            vm.showCrew.value = true
+            return
+        }
         if (action == android.content.Intent.ACTION_SEND) {
             val uri =
                 androidx.core.content.IntentCompat.getParcelableExtra(

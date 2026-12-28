@@ -6,3 +6,11 @@
 .kotlin/
 *.jks
 *.keystore
+__pycache__/
+*.pyc
+.env
+*.sqlite*
+*.db*
+google-services.json
+crew_firebase.xml
+.venv/

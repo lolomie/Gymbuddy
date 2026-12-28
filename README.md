@@ -1,4 +1,6 @@
-# GYM.OS 4.2 für Android
+# GYM.OS 5.0 für Android
+
+[Version 5.0 · Stand und Tests](docs/version-5.0.md) · [Coach](docs/coach-knowledge.md) · [Private CREW-Testumgebung](docs/crew-backend.md)
 
 [Version 4.2 · Bedienung, Funktionsumfang und Testmatrix](docs/version-4.2.md)
 

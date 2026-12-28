@@ -1,0 +1,29 @@
+# Coach 5.0 · von der Frage zum Beleg
+
+Die App berechnet Antworten lokal. Es gibt keinen externen KI-Aufruf. Keine Diagnose, keine automatische Laständerung und keine Schätzung von Muskelwachstum aus dem Trainingsvolumen.
+
+## Fragen stellen
+
+Im Coach „Frag deinen Coach“ öffnen. Eine Frage eingeben oder einen Vorschlag wählen. Über „Grundlage ansehen“ die verwendeten Übungen und Einheiten prüfen. Die Frage lässt sich bearbeiten. Das Gespräch lebt im geöffneten Bereich. Ein freiwillig gemerktes Thema enthält den Intent, keinen Freitext.
+
+* „Wie lief gestern?“ fasst bestätigte Arbeitssätze, Wiederholungen und Volumen zusammen. Dauer gilt für die ganzen beteiligten Einheiten. Ohne Zeitraum bezieht sich eine Bilanz auf die letzte passende Einheit.
+* „Bin ich beim Bankdrücken stärker geworden?“ vergleicht Wiederholungen gleicher Last. Gerätevarianten haben eigene IDs. Bei mehreren Treffern fragt die App nach. Nicht jede Umgangsform, Schreibweise oder Wechsel der Übung im laufenden Gespräch wird erkannt. Bei unklarer Zuordnung die Auswahl und Belege prüfen.
+* „Und letzte Woche?“ übernimmt bei passender Folgefrage den aktuellen Kontext. Unterstützt sind heute, gestern, laufende und vorherige Kalenderwoche sowie laufender und vorheriger Monat. Kalenderdaten werden in der lokalen Zeitzone ausgewertet.
+* „Was soll ich heute trainieren?“ verwendet den nächsten Plan, Ruhezeiten und die vorhandene Empfehlungslogik. „Ich habe nur 20 Minuten“ führt zur Planung. „Welche Muskelgruppe fehlt laut Plan?“ vergleicht Soll und Ist. Gewichtstrend, Erholung, Motivation und bedingter Ausblick sind eigene Fragearten.
+* Fehlende Daten sind kein Nullwert. Bei Schmerz, Fieber oder medizinischen Fragen greift eine Stichwortgrenze. Diese ist keine medizinische Triage. Bei Beschwerden Training unterbrechen und fachlich abklären lassen.
+
+## Vergleich und Vorschläge
+
+Analysis, Mentor und Forecast bleiben maßgeblich. Volumen ist die Summe der erfassten Lasten mal Wiederholungen gemäß der vorhandenen Satz- und Belastungsregeln. Warm-ups zählen nicht zum Arbeitsvolumen. Beispiel aus dem Testbestand mit drei Sätzen zu je zehn Wiederholungen bei 62,5 kg ergibt 1.875 kg. Nach Korrektur eines Satzes auf acht Wiederholungen sind es 1.750 kg.
+
+Der Fragevergleich verlangt gleiche Ziele, Last, vollständige Versuche und gleiche RIR-Folge. Unbekannte Reserve wird ausdrücklich benannt. Drei gleichartige Folgen mit ausreichend kurzen Abständen zeigen gleichbleibende Leistung, keine belegte Ursache. Ein Szenario nutzt strengthForecast mit bis zu vier Versuchen. Für eine Steigerung sind die strengeren Bedingungen der bestehenden Planempfehlung entscheidend. Ein vorgeschlagenes Gewicht wird nie als tatsächlich trainiert gespeichert.
+
+„Plan anpassen“ bietet je aktivem Tag die letzte geeignete Übung außerhalb des Schwerpunkts mit mindestens drei Sätzen an. Eine Auswahl reduziert je einen Satz. Nur nach Bestätigung, bei unverändertem Stand und ohne Live-Einheit schreiben. Eine Rücknahme ist gespeichert, bis sie ausgeführt oder ausdrücklich verworfen wird. Historische Sätze bleiben unverändert.
+
+## Gedächtnis und Sprache
+
+Beast, Strategist, Mentor oder Mix wählen. Alte Stile Direkt, Sachlich und Ruhig werden beim Lesen zugeordnet. Die Intensität ändert Überschrift und Auswahl, keine Belastung. Situation und Datum bzw. Einheit bestimmen die Auswahl. Je Kontext, Stil und Intensität bleiben höchstens vier Einträge, die letzten drei Kurztextpositionen werden bei neuer Auswahl übersprungen. Mix kann zwischen Stilen wechseln. Für längere Texte besteht kein separates Wiederholungsfenster.
+
+„Vorlieben merken“ deaktiviert die Nutzung des Auswahlverlaufs und die Personalisierung der Fragevorschläge. Bewertungen lassen sich einzeln entfernen. Zurücksetzen löscht Vorlieben, Erfahrungsangabe, Thema und Impulsverlauf. Trainingshistorie, Geräte und Entscheidungen bleiben erhalten. Die Angaben sind Bestandteil der lokalen Sicherung.
+
+[Redaktionsregister](impulse-5.0.tsv) über python3 tools/check_voice.py erzeugen. 204 kurze und 51 längere neue Texte plus 120 kurze und 24 längere bestehende Texte. Eindeutigkeit und Struktur geprüft. Keine vollständige semantische Einzelprüfung, kein Versprechen, dass ähnlich klingende Texte ausbleiben. Der Kontext „Plan anpassen“ ist im Register vorhanden, aber nicht Teil der automatischen Tageswahl.

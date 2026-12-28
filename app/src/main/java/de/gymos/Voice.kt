@@ -194,75 +194,135 @@ fun Analysis.plannedTip(): Tip? {
         }
 }
 
-fun Analysis.voice(): Impulse {
-    val base = impulse()
-    val recent = history.firstOrNull()
-    val sameDay = recent?.start?.date(zone) == today
-    val o = data.options
-    val moment =
-        when {
-            data.live?.timer != null -> Moment.PAUSE
-            data.live != null -> Moment.START
-            sameDay &&
-                data.decisions.any {
-                    it.resultSession == recent?.id && it.outcome(this) == Outcome.FULL
-                } -> Moment.GOAL
-            sameDay && records.any { it.effort.session == recent } -> Moment.RECORD
-            sameDay -> Moment.END
-            week.toEpochDay() in o.restWeeks -> Moment.REST
-            next?.first?.isAfter(today) == true -> Moment.REST
-            recent == null -> Moment.FIRST
-            recent.start.date(zone) <= today.minusDays(14) -> Moment.BACK
-            base.title.startsWith("Gleiche") -> Moment.SAME
-            today.dayOfWeek.value == 1 -> Moment.MONDAY
-            today.dayOfWeek.value == 7 -> Moment.SUNDAY
-            else -> Moment.LONG
+val personas = listOf("Beast", "Strategist", "Mentor", "Mix")
+val Options.persona
+    get() =
+        when (style) {
+            "Ruhig" -> "Mentor"
+            "Sachlich" -> "Strategist"
+            in personas -> style
+            else -> "Beast"
         }
-    val group = voices[moment.ordinal]
-    val index = Math.floorMod(today.toEpochDay().toInt() * 3 + today.year + moment.ordinal, 10)
-    val short = group[index]
-    val long = group[10 + (index % 2)]
-    val action =
-        if (moment in listOf(Moment.LONG, Moment.MONDAY, Moment.SUNDAY) && next?.first == today) {
-            plannedTip()?.let { tip ->
-                val saved = pending(next.second.id, tip.exercise, tip.last.goal)
-                val reps = saved?.rows() ?: tip.reps
-                Impulse(
-                    if (saved != null) "Deine Vormerkung."
-                    else if (tip.reason == Advice.ONE) "Noch eine Wiederholung."
-                    else "Nächste Stufe.",
-                    data.exercise(tip.exercise).name +
-                        " · " +
-                        (saved?.load ?: requireNotNull(tip.kg)).fmt() +
-                        " kg × " +
-                        reps.joinToString(" / "),
-                    long,
-                )
-            }
-        } else null
-    if (action != null) return action
-    val low = o.checkins[data.live?.id] == "Wenig Energie"
-    return base.copy(
-        title = if (moment == Moment.REST) "Heute darfst du pausieren." else base.title,
-        brief =
-            when {
-                low -> "Du hast wenig Energie angegeben. Du kannst die Einheit kürzen oder beenden."
-                moment == Moment.REST && o.style == "Sachlich" ->
-                    "Heute ist kein Training vorgesehen."
-                o.style == "Sachlich" ||
-                    moment in
-                        listOf(Moment.SAME, Moment.BACK, Moment.END, Moment.GOAL, Moment.RECORD) ->
-                    base.brief
-                o.style == "Ruhig" -> group[(index + 5) % 10]
-                else -> short
-            },
-        detail =
-            if (low) "Lass die nächste Übung aus, wenn du mehr Erholung brauchst."
-            else if (o.style == "Sachlich" && moment != Moment.REST) base.detail
-            else if (
-                moment in listOf(Moment.SAME, Moment.BACK, Moment.END, Moment.GOAL, Moment.RECORD)
-            )
-                short + "\n\n" + long
-            else long,
+
+data class Reading(
+    val category: Int,
+    val key: String,
+    val token: String,
+    val headline: String,
+    val short: String,
+    val long: String,
+)
+
+fun Analysis.category(result: WorkoutSession? = null): Int {
+    val live = data.live
+    val last = result ?: history.firstOrNull()?.takeIf { it.start.date(zone) == today }
+    val o = data.options
+    if (result == null && live != null)
+        return when {
+            o.checkins[live.id] == "Wenig Energie" -> 13
+            live.timer != null -> 3
+            else -> 2
+        }
+    if (last != null) {
+        val date = last.start.date(zone)
+        return when {
+            o.checkins[last.id] == "Wenig Energie" -> 13
+            data.decisions.any {
+                it.resultSession == last.id && it.outcome(this) == Outcome.FULL
+            } -> 7
+            records.any { it.effort.session == last } -> 6
+            history.count {
+                it.start <= last.start && it.start.date(zone).monday() == date.monday()
+            } == data.goalAt(date) -> 14
+            else -> 5
+        }
+    }
+    val tip = plannedTip()
+    return when {
+        week.toEpochDay() in o.restWeeks || next?.first?.isAfter(today) == true -> 12
+        history.isEmpty() -> 0
+        history.first().start.date(zone) <= today.minusDays(14) -> 4
+        tip?.reason == Advice.ONE &&
+            tip.last.reps.sumOf { (tip.last.goal.high - it).coerceAtLeast(0) } == 1 -> 16
+        impulse().title.startsWith("Gleiche") -> 8
+        next?.first == today -> 1
+        today.dayOfWeek.value == 1 -> 9
+        today.dayOfWeek.value == 7 -> 10
+        else -> 11
+    }
+}
+
+fun Analysis.reading(result: WorkoutSession? = null, category: Int = category(result)): Reading {
+    val o = data.options
+    val stamp =
+        result?.id
+            ?: data.live?.id
+            ?: history.firstOrNull()?.takeIf { it.start.date(zone) == today }?.id
+            ?: today.toString()
+    val key = "$category-${o.persona}-${o.intensity}"
+    val past = if (o.memory) o.seen[key].orEmpty() else emptyList()
+    val page = edition[category]
+    val seed = (stamp + key).hashCode().ushr(1)
+    val style = if (o.persona == "Mix") seed % 3 else personas.indexOf(o.persona)
+    val legacy =
+        listOf(0, 1, -1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 2)
+            .getOrNull(category)
+            ?.takeIf { it >= 0 }
+            ?.let { voices[it] }
+    val pool =
+        page.drop(1 + style * 5).take(4) +
+            if (legacy != null && style != 0) legacy.take(10).drop((style - 1) * 5).take(5)
+            else emptyList()
+    val used = past.takeLast(3).map { it.substringAfterLast(':') }
+    val choice =
+        past
+            .lastOrNull()
+            ?.takeIf { it.startsWith("$stamp:") }
+            ?.substringAfterLast(':')
+            ?.toIntOrNull()
+            ?.takeIf { it in pool.indices }
+            ?: pool.indices
+                .filter { it.toString() !in used }
+                .sortedByDescending {
+                    (if (o.memory) o.taste["$key-$it"] ?: 0 else 0) * 20 +
+                        (seed % pool.size + it) % pool.size
+                }
+                .first()
+    val title =
+        when (o.intensity) {
+            "Intensiv" -> page.first().uppercase()
+            "Mild" -> "Dein Impuls"
+            else -> page.first()
+        }
+    return Reading(
+        category,
+        key,
+        "$stamp:$choice",
+        title,
+        pool[choice],
+        if (style != 0 && legacy != null && seed % 2 == 0) legacy[9 + style]
+        else page[5 + style * 5],
+    )
+}
+
+fun Analysis.voice(): Impulse {
+    val r = reading()
+    val tip = if (r.category in listOf(1, 8, 16)) plannedTip() else null
+    if (tip != null) {
+        val saved = pending(next!!.second.id, tip.exercise, tip.last.goal)
+        return Impulse(
+            if (saved != null) "Deine Vormerkung" else r.headline,
+            data.exercise(tip.exercise).name +
+                " · " +
+                (saved?.load ?: requireNotNull(tip.kg)).fmt() +
+                " kg × " +
+                (saved?.rows() ?: tip.reps).joinToString(" / "),
+            r.short + "\n\n" + r.long,
+        )
+    }
+    return Impulse(
+        r.headline,
+        if (r.category == 13) "Du kannst heute kürzen oder pausieren." else r.short,
+        r.long,
     )
 }

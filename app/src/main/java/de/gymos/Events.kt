@@ -57,7 +57,16 @@ fun events(data: Snapshot, now: LocalDateTime, zone: ZoneId = ZoneId.systemDefau
                 time >= prefs.minute
         ) {
             val names = scheduled.joinToString { it.name }
-            if (time - prefs.minute < 120) add(Event("plan-$date", "Dein Training steht an", names))
+            if (time - prefs.minute < 120)
+                add(
+                    Event(
+                        "plan-$date",
+                        "Dein Training steht an",
+                        if (data.options.motivationAlerts)
+                            names + " · " + analysis.reading(category = 1).short
+                        else names,
+                    )
+                )
             else
                 add(
                     Event(

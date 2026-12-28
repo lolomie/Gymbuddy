@@ -169,6 +169,11 @@ fun DayResult(stats: Analysis, session: WorkoutSession, vm: GymViewModel) {
         }
         Hint(stats.comparisonFor(session) ?: "Noch keine direkt vergleichbare Einheit.")
         if (stats.data.options.quotes)
-            Buddy { Text(stats.finishNote(session), fontSize = 16.sp, lineHeight = 22.sp) }
+            Buddy {
+                val r = keepReading(stats, vm, session)
+                Label(r.headline)
+                Text(r.short, fontSize = 16.sp, lineHeight = 22.sp)
+                Hint(stats.finishNote(session))
+            }
     }
 }

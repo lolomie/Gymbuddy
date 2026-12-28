@@ -1,0 +1,297 @@
+package de.gymos
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.*
+import kotlinx.coroutines.*
+
+@Composable
+fun VoiceControls(data: Snapshot, vm: GymViewModel) {
+    val o = data.options
+    Choices(listOf("Mild", "Normal", "Intensiv"), o.intensity) { x ->
+        vm.runAction { changeOptions { it.copy(intensity = x) } }
+    }
+    Toggle("Impuls in Trainingserinnerungen", o.motivationAlerts) { x ->
+        vm.runAction { changeOptions { it.copy(motivationAlerts = x) } }
+    }
+}
+
+@Composable
+fun keepReading(a: Analysis, vm: GymViewModel, result: WorkoutSession? = null): Reading {
+    val r = remember(a, result) { a.reading(result) }
+    val o = a.data.options
+    LaunchedEffect(r.key, r.token, o.memory, o.quotes) {
+        if (o.memory && o.quotes && o.seen[r.key]?.lastOrNull() != r.token)
+            vm.runAction {
+                changeOptions { current ->
+                    val list = current.seen[r.key].orEmpty()
+                    if (!current.memory || list.lastOrNull() == r.token) current
+                    else current.copy(seen = current.seen + (r.key to (list + r.token).takeLast(4)))
+                }
+            }
+    }
+    return r
+}
+
+@Composable
+fun Memory(a: Analysis, vm: GymViewModel, close: () -> Unit) {
+    val d = a.data
+    val o = d.options
+    Sheet("Coach-Gedächtnis", close) {
+        Title("Deine Auswahl")
+        Hint(
+            "Lokal auf diesem Gerät. Feedback beeinflusst die Textauswahl. Trainingswerte bleiben unverändert."
+        )
+        Toggle("Vorlieben merken", o.memory) { x ->
+            vm.runAction { changeOptions { it.copy(memory = x) } }
+        }
+        if (o.memory) {
+            Label("Erfahrung")
+            Choices(listOf("Offen", "Einstieg", "Erfahren"), o.experience.ifBlank { "Offen" }) { v
+                ->
+                vm.runAction { changeOptions { it.copy(experience = v) } }
+            }
+            Hint("Letztes Thema · " + o.topic.ifBlank { "Noch keines" })
+            if (o.topic.isNotEmpty())
+                Action("Thema vergessen") { vm.runAction { changeOptions { it.copy(topic = "") } } }
+            Hint("${o.seen.values.sumOf{it.size}} Impulse · ${o.taste.size} Bewertungen")
+            o.taste.keys.forEach { key ->
+                val index = key.substringBefore("-").toIntOrNull()
+                Route(
+                    (index?.let { edition.getOrNull(it)?.first() } ?: "Impuls") +
+                        " · " +
+                        (if (o.taste[key] == 1) "Mehr davon" else "Weniger"),
+                    "Bewertung entfernen",
+                ) {
+                    vm.runAction { changeOptions { it.copy(taste = it.taste - key) } }
+                }
+            }
+        }
+        Label("Aus deinen Trainingsdaten")
+        Hint(
+            "${d.decisions.count{!it.rejected}} angenommen · ${d.decisions.count{it.rejected}} verworfen · ${o.starred.size} Favoriten · ${o.machines.size} Geräteprofile"
+        )
+        d.decisions
+            .sortedByDescending { it.created }
+            .take(5)
+            .forEach {
+                Text(
+                    d.exercise(it.exercise).name +
+                        " · " +
+                        when {
+                            it.rejected -> "Verworfen"
+                            it.resultSession == null -> "Vorgemerkt"
+                            else -> it.outcome(a).label
+                        }
+                )
+            }
+        Confirm(
+            "Vorlieben zurücksetzen",
+            "Textverlauf, Erfahrung, Thema und Bewertungen löschen?",
+        ) {
+            vm.runAction {
+                changeOptions {
+                    it.copy(seen = emptyMap(), taste = emptyMap(), topic = "", experience = "")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
+    var text by rememberSaveable { mutableStateOf("") }
+    var query by remember { mutableStateOf<Question?>(null) }
+    var previous by remember { mutableStateOf<Question?>(null) }
+    var dialog by remember { mutableStateOf("") }
+    val focus = LocalFocusManager.current
+    val answer by
+        produceState<Answer?>(null, query, a) {
+            value = null
+            val request = query ?: return@produceState
+            value = withContext(Dispatchers.Default) { LocalCoach.ask(a, request) }
+        }
+    fun send(raw: String) {
+        if (raw.isBlank()) return
+        focus.clearFocus()
+        val last = answer?.context ?: previous
+        val follow =
+            raw.lowercase().trim().let {
+                it.startsWith("und ") ||
+                    it.startsWith("warum") ||
+                    it.startsWith("beim ") ||
+                    it.startsWith("letzte") ||
+                    it.startsWith("gestern")
+            }
+        previous = last
+        query = if (follow && last != null) last.copy(text = raw) else Question(raw)
+        text = ""
+    }
+    Sheet("Frag deinen Coach", close) {
+        Label("Lokal · ohne Cloud-KI")
+        if (query == null) {
+            Title("Was willst du wissen?")
+            val chips =
+                listOf(
+                    "Wie lief mein Training?",
+                    "Bin ich stärker geworden?",
+                    "Ich habe nur 20 Minuten",
+                    "Welche Muskelgruppe fehlt laut Plan?",
+                )
+            val options = a.data.options
+            val suggested =
+                when {
+                    !options.memory -> null
+                    options.topic == "Balance" -> chips[3]
+                    options.topic == "Plan" -> chips[2]
+                    options.topic == "Bilanz" -> chips[0]
+                    options.experience == "Erfahren" -> chips[1]
+                    options.experience == "Einstieg" -> "Was soll ich heute trainieren?"
+                    else -> null
+                }
+            (listOfNotNull(suggested) + chips).distinct().take(4).forEach { chip ->
+                Route(chip) { send(chip) }
+            }
+        }
+        query?.let { q ->
+            TextButton({
+                text = q.text
+                query = null
+            }) {
+                Text(q.text + "  ✎")
+            }
+            answer?.let { ans ->
+                Panel {
+                    Label(ans.kind)
+                    Text(ans.text, fontSize = 17.sp, lineHeight = 25.sp)
+                }
+                ans.options.forEach { e -> Route(e.label) { query = q.copy(exercise = e.id) } }
+                if (ans.evidence.isNotEmpty())
+                    Route("Grundlage ansehen", "${ans.evidence.size} Übungsblöcke") {
+                        dialog = "Belege"
+                    }
+                if (ans.destination.isNotBlank())
+                    Action(ans.destination) {
+                        when (ans.destination) {
+                            "Training",
+                            "Verlauf" -> {
+                                close()
+                                go(if (ans.destination == "Training") 1 else 3)
+                            }
+                            else -> dialog = ans.destination
+                        }
+                    }
+                if (a.data.options.memory && ans.context.intent.isNotEmpty())
+                    TextButton({
+                        vm.runAction { changeOptions { it.copy(topic = ans.context.intent) } }
+                    }) {
+                        Text("Thema merken")
+                    }
+            } ?: LinearProgressIndicator()
+        }
+        OutlinedTextField(
+            text,
+            { text = it.take(350) },
+            Modifier.fillMaxWidth(),
+            label = { Text("Deine Frage") },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+            keyboardActions = KeyboardActions(onSend = { send(text) }),
+        )
+        Primary("Fragen", text.isNotBlank()) { send(text) }
+        if (query != null)
+            TextButton({
+                query = null
+                previous = null
+                text = ""
+                dialog = ""
+            }) {
+                Text("Neue Unterhaltung")
+            }
+        Hint("Fragen bleiben nur in dieser Ansicht.")
+    }
+    when (dialog) {
+        "Belege" ->
+            Sheet("Grundlage", { dialog = "" }) {
+                Hint(
+                    "Bestätigte Arbeitssätze · Gewicht × Wiederholungen. Aufwärmsätze sind ausgeschlossen."
+                )
+                answer?.evidence?.asReversed()?.take(50)?.forEach { e ->
+                    Label(e.day.short() + " · " + e.session.name)
+                    Heading(a.data.exercise(e.exercise).label)
+                    Text(
+                        e.work.joinToString("\n") {
+                            it.performance + " · RIR " + (it.rir ?: "offen")
+                        }
+                    )
+                }
+            }
+        "Gewicht" -> Weigh(a.data, vm) { dialog = "" }
+        "Muskelgruppen" -> MuscleMap(a) { dialog = "" }
+        "Plan prüfen" -> PlanReview(a.data, vm) { dialog = "" }
+        "Kurzversion" ->
+            if (a.data.live != null || a.next != null)
+                Preparation(a, if (a.data.live == null) a.next?.second else null, vm) {
+                    dialog = ""
+                }
+    }
+}
+
+@Composable
+fun MonthReview(a: Analysis, close: () -> Unit) {
+    val start = a.today.withDayOfMonth(1)
+    val from = maxOf(start, a.data.phase?.since?.calendar() ?: start)
+    val all = a.efforts.filter { it.day in from..a.today }
+    val id = a.data.phase?.focus ?: all.lastOrNull()?.exercise
+    val latest = all.lastOrNull { it.exercise == id }
+    Sheet("Monatsbilanz", close) {
+        Label(from.short() + " – " + a.today.short())
+        Heading("${all.map{it.session.id}.distinct().size} Einheiten mit Arbeitssätzen", 26)
+        if (latest == null) {
+            Hint("Für deinen Schwerpunkt fehlen in dieser Phase noch Arbeitssätze.")
+            return@Sheet
+        }
+        Heading(a.data.exercise(latest.exercise).label)
+        val rows =
+            a.series(latest.exercise, latest.session.day).filter {
+                it.session.start.date(a.zone) >= from
+            }
+        val last = rows.lastOrNull()
+        val same =
+            rows.filter {
+                it.complete &&
+                    it.goal == last?.goal &&
+                    it.load == last.load &&
+                    it.sets.map { r -> r.rir } == last.sets.map { r -> r.rir }
+            }
+        if (last?.complete == true && same.size > 1) {
+            Chart(
+                "Wiederholungen bei " + last.load!!.fmt() + " kg",
+                "Wdh.",
+                same.map {
+                    Point(
+                        it.session.start.date(a.zone).short(),
+                        it.reps.sum().toDouble(),
+                        it.reps.joinToString("/"),
+                    )
+                },
+            )
+            Text(
+                "Zuletzt ${last.reps.sum()} statt ${same.first().reps.sum()} Wdh. · gleiche Variante und Satzvorgabe."
+            )
+            Hint(
+                if (last.sets.any { it.rir == null })
+                    "Reserve unbekannt. Erfasse sie beim nächsten Mal."
+                else "Wiederhole die Leistung kontrolliert."
+            )
+        } else
+            Hint(
+                "Ausgangsbasis · für den Vergleich erneut mit gleicher Variante, Last und Reserve trainieren."
+            )
+    }
+}

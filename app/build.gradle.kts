@@ -7,18 +7,32 @@ plugins {
     id("com.google.dagger.hilt.android")
 }
 
+val crewUrl = providers.gradleProperty("crewUrl").orNull.orEmpty()
+require(crewUrl.isEmpty() || crewUrl.matches(Regex("https://[a-zA-Z0-9.-]+(:[0-9]+)?/v1")))
+val withPush = providers.gradleProperty("crewPush").orNull=="true"
+require(!withPush || crewUrl.isNotEmpty())
 android {
+    sourceSets["debug"].java.srcDir(if (withPush) "src/withPush/java" else "src/noPush/java")
+    if (crewUrl.isNotEmpty()) sourceSets["debug"].res.srcDir("src/crew/res")
+    sourceSets["release"].java.srcDir("src/noPush/java")
+    if (withPush) {
+        sourceSets["debug"].manifest.srcFile("src/withPush/AndroidManifest.xml")
+    } else if (crewUrl.isNotEmpty()) sourceSets["debug"].manifest.srcFile("src/crew/AndroidManifest.xml")
+    buildTypes {
+        getByName("debug") { buildConfigField("String", "CREW_URL", "\"$crewUrl\"") }
+        getByName("release") { buildConfigField("String", "CREW_URL", "\"\"") }
+    }
     namespace = "de.gymos"
     compileSdk = 36
     defaultConfig {
         applicationId = "de.gymos"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "4.2"
+        versionCode = 9
+        versionName = "5.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -30,6 +44,7 @@ kotlin { jvmToolchain(17) }
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 
 dependencies {
+    if (withPush) debugImplementation("com.google.firebase:firebase-messaging:24.1.1")
     val bom = platform("androidx.compose:compose-bom:2025.05.01")
     implementation(bom)
     implementation("androidx.compose.material3:material3")
