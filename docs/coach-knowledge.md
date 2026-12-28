@@ -68,3 +68,33 @@ Verbindungsaufbau und Antwort. Fehler, HTTP 429 und ungültige Antworten führen
 ohne Meldung zur lokalen Antwort. Standard- und Release-Builds starten ohne
 Online-Coach-Konfiguration. Der normale Build ohne Online-Coach oder CREW
 enthält keine Internetberechtigung.
+
+## APK im GitHub-Browser bauen
+
+Öffne **Settings → Secrets and variables → Actions → New repository secret**
+im Repository. Lege zwei Einträge an.
+
+| Name | Wert |
+|---|---|
+| `COACH_APP_SECRET` | Derselbe App-Token, den die Vercel-Funktion im Bearer-Header prüft. |
+| `APK_ARCHIVE_PASSWORD` | Ein separates, zufällig erzeugtes Passwort mit mindestens 20 Zeichen. Bewahre es zum Entpacken auf. |
+
+Unter **Actions → GYM.OS Coach APK → Run workflow** wählst du `main` und
+startest den Build. GitHub lädt den App-Code aus `work` und verwendet die
+Produktionsroute `https://gym-os-coach.vercel.app/api/coach`. Öffne nach
+einem grünen Lauf unter **Artifacts** den Download
+**GYM.OS-Coach-verschluesselt**. Entpacke die heruntergeladene ZIP und öffne
+das darin liegende `GYM.OS-Coach.7z` mit einem Programm wie 7-Zip und
+deinem Archivpasswort. Darin liegt die installierbare APK.
+
+Das Repository ist öffentlich. Das Archiv ist verschlüsselt, denn der
+App-Token lässt sich aus der entpackten APK auslesen. Teile die APK nur
+mit Personen, die den Token verwenden dürfen.
+
+Für Updates ohne Neuinstallation kann ein vorhandener Android-Debug-Keystore
+mit Alias `androiddebugkey` und den Android-Standardpasswörtern als
+Base64-Text im optionalen Secret `APK_SIGNING_KEY_BASE64` liegen. Mit
+diesem Secret benutzt jeder Lauf dieselbe Signatur. Ohne dieses Secret
+erzeugt jeder GitHub-Runner seinen eigenen Debug-Schlüssel. Wenn Android
+wegen einer anderen Signatur die Installation ablehnt, sichere deine
+Trainingsdaten per JSON-Export, bevor du eine bestehende App deinstallierst.
