@@ -1,0 +1,92 @@
+name: GYM.OS Coach APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: App-Quellcode aus work laden
+        uses: actions/checkout@v4
+        with:
+          ref: work
+          persist-credentials: false
+
+      - name: Java 17 einrichten
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Android SDK und Archivwerkzeug einrichten
+        run: |
+          sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+          if ! command -v 7z >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y p7zip-full
+          fi
+
+      - name: Online-Coach konfigurieren
+        env:
+          COACH_APP_SECRET: ${{ secrets.COACH_APP_SECRET }}
+          APK_ARCHIVE_PASSWORD: ${{ secrets.APK_ARCHIVE_PASSWORD }}
+          APK_SIGNING_KEY_BASE64: ${{ secrets.APK_SIGNING_KEY_BASE64 }}
+        run: |
+          umask 077
+          python3 - <<'PY'
+          import base64
+          import os
+          from pathlib import Path
+
+          token = os.environ["COACH_APP_SECRET"]
+          password = os.environ["APK_ARCHIVE_PASSWORD"]
+          if not token or any(not 33 <= ord(c) <= 126 for c in token):
+              raise SystemExit("COACH_APP_SECRET fehlt oder enthält für den HTTP-Header ungültige Zeichen.")
+          if len(password) < 20:
+              raise SystemExit("APK_ARCHIVE_PASSWORD fehlt oder ist kürzer als 20 Zeichen.")
+
+          config = Path("local.properties")
+          config.write_text(
+              "coachUrl=https://gym-os-coach.vercel.app/api/coach\n"
+              + "coachAppSecret=" + token.replace("\\", "\\\\") + "\n",
+              encoding="ascii",
+          )
+          signing_key = os.environ["APK_SIGNING_KEY_BASE64"]
+          if signing_key:
+              path = Path.home() / ".android" / "debug.keystore"
+              path.parent.mkdir(parents=True, exist_ok=True)
+              path.write_bytes(base64.b64decode(signing_key, validate=True))
+          PY
+
+      - name: Tests, Lint und APK-Build
+        run: ./gradlew --no-daemon --no-build-cache --no-configuration-cache testDebugUnitTest lintDebug assembleDebug
+
+      - name: Signierte APK verschlüsseln
+        env:
+          APK_ARCHIVE_PASSWORD: ${{ secrets.APK_ARCHIVE_PASSWORD }}
+        run: |
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+          mkdir -p encrypted
+          cp "$apk" encrypted/GYM.OS-Coach-debug.apk
+          cd encrypted
+          7z a -t7z -mhe=on "-p$APK_ARCHIVE_PASSWORD" GYM.OS-Coach.7z GYM.OS-Coach-debug.apk
+          7z t "-p$APK_ARCHIVE_PASSWORD" GYM.OS-Coach.7z
+          rm GYM.OS-Coach-debug.apk
+
+      - name: Verschlüsselten Download bereitstellen
+        uses: actions/upload-artifact@v4
+        with:
+          name: GYM.OS-Coach-verschluesselt
+          path: encrypted/GYM.OS-Coach.7z
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Lokale Konfiguration entfernen
+        if: always()
+        run: rm -f local.properties
