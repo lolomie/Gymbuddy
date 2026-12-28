@@ -146,6 +146,10 @@ object LocalCoach : CoachAnswerEngine {
                     has(
                         "lief",
                         "volumen",
+                        "kumuliertes gewicht",
+                        "gesamtgewicht",
+                        "bewegtes gewicht",
+                        "wie viel gewicht bewegt",
                         "volume",
                         "häufig",
                         "wie oft",

@@ -2,12 +2,80 @@ name: GYM.OS Coach APK
 
 on:
   workflow_dispatch:
+    inputs:
+      check_coach:
+        description: Vercel-API mit fiktiven Daten prüfen
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
+  check-coach:
+    if: inputs.check_coach
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Vercel-Antwort und Laufzeit prüfen
+        env:
+          COACH_APP_SECRET: ${{ secrets.COACH_APP_SECRET }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import time
+          from urllib.error import HTTPError, URLError
+          from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+
+          token = os.environ["COACH_APP_SECRET"]
+          if not token:
+              raise SystemExit("::error::COACH_APP_SECRET fehlt.")
+          payload = {
+              "question": "Fasse meine Trainingseinheiten zusammen. Zeitraum: Zuletzt.",
+              "facts": {
+                  "efforts": [{"exercise": "Bankdrücken", "sets": [{"loadKg": 60, "reps": 8}]}],
+                  "repetitionsDelta": None,
+                  "painStop": False,
+                  "truncated": False,
+              },
+              "style": "Mentor",
+          }
+          request = Request(
+              "https://gym-os-coach.vercel.app/api/coach",
+              data=json.dumps(payload).encode(),
+              headers={"Content-Type": "application/json", "Authorization": "Bearer " + token},
+              method="POST",
+          )
+          started = time.monotonic()
+          try:
+              with build_opener(NoRedirect()).open(request, timeout=15) as response:
+                  status = response.status
+                  reply = response.read(16385)
+          except HTTPError as error:
+              raise SystemExit(f"::error::Vercel antwortet mit HTTP {error.code}.")
+          except (URLError, TimeoutError):
+              raise SystemExit("::error::Vercel antwortet nicht innerhalb des Diagnose-Limits.")
+
+          try:
+              data = json.loads(reply)
+              answer = data.get("answer") if isinstance(data, dict) else None
+          except (ValueError, UnicodeError):
+              answer = None
+          if len(reply) > 16384 or not isinstance(answer, str) or not 1 <= len(answer.strip()) <= 1500:
+              raise SystemExit(f"::error::HTTP {status}, aber kein gültiges Antwortfeld answer.")
+          elapsed = time.monotonic() - started
+          if elapsed >= 5:
+              raise SystemExit(f"::error::Gültige Antwort nach {elapsed:.1f} Sekunden. App-Limit sind 5 Sekunden.")
+          print(f"::notice::HTTP {status}. Gültige Coach-Antwort nach {elapsed:.1f} Sekunden.")
+          PY
+
   build:
+    if: "!inputs.check_coach"
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
