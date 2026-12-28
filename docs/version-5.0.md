@@ -82,3 +82,7 @@ Der zusätzliche Test python smoke.py startet Uvicorn mit einer temporären Date
 Der getrennte CREW-Debug-Build mit Firebase Messaging und einer nicht auflösbaren Testadresse kompiliert. Er wird nicht ausgeliefert. Die ausgelieferte Offline-APK GYM.OS-5.0-debug.apk wurde mit apksigner geprüft. Das Manifest enthält keine INTERNET-Berechtigung. Zertifikat SHA-256 wie bei der vorhandenen 4.2-APK.
 
 APK SHA-256 `fcf39fcc017e0a71a6431ff7607e52d62701e8a8c1db6c39c53d1c13e3ecefc0`
+
+### Geräteversuch
+
+Android-11-AVD gym, x86_64 in Softwareemulation ohne /dev/kvm. Wiederholte Watchdog-Neustarts des system_server auch im Leerlauf. Bei Installation der Test-APK über dem 4.2-Bestand meldete der Paketdienst „Broken pipe (32)“. Beim erneuten Anlauf blieb der Launcher nicht stabil. connectedDebugAndroidTest für CountdownTest, DatabaseTest und NavigationTest endete nach 14 Sekunden mit ShellCommandUnresponsiveException und „Unknown API Level“. Kein Instrumentierungstest lief bis zur App. Kein erfolgreicher Upgrade-Nachweis und keine neuen Screenshots. Nächster Schritt ist der dokumentierte Durchlauf auf einem stabilen, entbehrlichen Testgerät mit der passenden 4.2-Signatur.
