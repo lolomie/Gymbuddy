@@ -7,6 +7,8 @@ import androidx.activity.*
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
 import androidx.lifecycle.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.room.Room
@@ -64,6 +66,8 @@ object Storage {
             .build()
 }
 
+internal val onlineCoachKey = booleanPreferencesKey("onlineCoach")
+
 @HiltViewModel
 class GymViewModel @Inject constructor(val store: Store) : ViewModel() {
     internal val crew by lazy { CrewClient(viewModelScope) }
@@ -75,6 +79,16 @@ class GymViewModel @Inject constructor(val store: Store) : ViewModel() {
         store.state
             .catch { message.value = "Datenbank konnte nicht geladen werden." }
             .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val onlineCoachEnabled =
+        store.context.preferences.data
+            .map { onlineCoachConfigured && it[onlineCoachKey] == true }
+            .catch { if (it is java.io.IOException) emit(false) else throw it }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    fun setOnlineCoach(enabled: Boolean) = runAction {
+        context.preferences.edit { it[onlineCoachKey] = enabled && onlineCoachConfigured }
+    }
 
     fun exportBackup(uri: android.net.Uri?) {
         viewModelScope.launch {

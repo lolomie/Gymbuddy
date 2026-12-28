@@ -1,3 +1,6 @@
+import java.net.URI
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -11,6 +14,33 @@ val crewUrl = providers.gradleProperty("crewUrl").orNull.orEmpty()
 require(crewUrl.isEmpty() || crewUrl.matches(Regex("https://[a-zA-Z0-9.-]+(:[0-9]+)?/v1")))
 val withPush = providers.gradleProperty("crewPush").orNull=="true"
 require(!withPush || crewUrl.isNotEmpty())
+val localConfig = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.isFile) file.inputStream().use { load(it) }
+}
+val coachUrl = localConfig.getProperty("coachUrl", "").trim()
+val coachSecret = localConfig.getProperty("coachAppSecret", "").trim()
+val coachConfigured = coachUrl.isNotEmpty() || coachSecret.isNotEmpty()
+if (coachConfigured) {
+    val uri = runCatching { URI(coachUrl) }.getOrNull()
+    require(uri?.scheme == "https" && uri.host != null && uri.userInfo == null &&
+        uri.rawQuery == null && uri.rawFragment == null && uri.port in listOf(-1, 443)) {
+        "coachUrl muss eine HTTPS-Endpunkt-URL ohne Zugangsdaten, Query oder Fragment sein."
+    }
+    require(coachSecret.isNotEmpty() && coachSecret.all { it in '!'..'~' }) {
+        "coachAppSecret muss als nichtleerer HTTP-Token in local.properties stehen."
+    }
+}
+
+fun javaString(value: String) = buildString {
+    append('"')
+    for (ch in value) {
+        if (ch == '\\' || ch == '"') append('\\')
+        append(ch)
+    }
+    append('"')
+}
+
 android {
     sourceSets["debug"].java.srcDir(if (withPush) "src/withPush/java" else "src/noPush/java")
     if (crewUrl.isNotEmpty()) sourceSets["debug"].res.srcDir("src/crew/res")
@@ -18,9 +48,18 @@ android {
     if (withPush) {
         sourceSets["debug"].manifest.srcFile("src/withPush/AndroidManifest.xml")
     } else if (crewUrl.isNotEmpty()) sourceSets["debug"].manifest.srcFile("src/crew/AndroidManifest.xml")
+    else if (coachConfigured) sourceSets["debug"].manifest.srcFile("src/onlineCoach/AndroidManifest.xml")
     buildTypes {
-        getByName("debug") { buildConfigField("String", "CREW_URL", "\"$crewUrl\"") }
-        getByName("release") { buildConfigField("String", "CREW_URL", "\"\"") }
+        getByName("debug") {
+            buildConfigField("String", "CREW_URL", javaString(crewUrl))
+            buildConfigField("String", "COACH_URL", javaString(coachUrl))
+            buildConfigField("String", "COACH_APP_SECRET", javaString(coachSecret))
+        }
+        getByName("release") {
+            buildConfigField("String", "CREW_URL", javaString(""))
+            buildConfigField("String", "COACH_URL", javaString(""))
+            buildConfigField("String", "COACH_APP_SECRET", javaString(""))
+        }
     }
     namespace = "de.gymos"
     compileSdk = 36
@@ -45,6 +84,7 @@ ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 
 dependencies {
     if (withPush) debugImplementation("com.google.firebase:firebase-messaging:24.1.1")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     val bom = platform("androidx.compose:compose-bom:2025.05.01")
     implementation(bom)
     implementation("androidx.compose.material3:material3")

@@ -16,10 +16,15 @@ data class Answer(
     val evidence: List<Effort> = emptyList(),
     val options: List<Exercise> = emptyList(),
     val destination: String = "",
+    val repetitionsDelta: Int? = null,
+    val painStop: Boolean = false,
+    val onlineExplanation: String? = null,
 )
 
 fun interface CoachAnswerEngine {
     fun ask(a: Analysis, q: Question): Answer
+
+    suspend fun answer(a: Analysis, q: Question): Answer = ask(a, q)
 }
 
 object LocalCoach : CoachAnswerEngine {
@@ -50,8 +55,9 @@ object LocalCoach : CoachAnswerEngine {
                 )
             )
                 return unknown(
-                    "Erzwinge bei Beschwerden kein Training. Lass erhebliche oder anhaltende Beschwerden medizinisch abklären. Ich gebe keine Diagnosen oder Diätvorgaben."
-                )
+                        "Erzwinge bei Beschwerden kein Training. Lass erhebliche oder anhaltende Beschwerden medizinisch abklären. Ich gebe keine Diagnosen oder Diätvorgaben."
+                    )
+                    .copy(painStop = true)
             if (
                 has(
                     "ignore",
@@ -67,6 +73,7 @@ object LocalCoach : CoachAnswerEngine {
                 )
             )
                 return unknown("Ich kann hier nur lokale Trainingsfragen beantworten.")
+            val d = data
             val period =
                 when {
                     has("letzten monat", "letzter monat", "vormonat") -> "Vormonat"
@@ -161,12 +168,12 @@ object LocalCoach : CoachAnswerEngine {
                             input.startsWith("und ") ||
                             input.startsWith("warum") ||
                             input.startsWith("beim ")) -> q.intent
-                    else ->
+                    else -> {
                         return unknown(
                             "Frag mich nach deiner letzten Einheit, einer Übung oder dem Wochenvolumen."
                         )
+                    }
                 }
-            val d = data
             if (intent == "Impuls")
                 return Answer(
                     "Impuls",
@@ -419,6 +426,7 @@ object LocalCoach : CoachAnswerEngine {
                 ctx,
                 ref.takeLast(if (flat) 3 else 2),
                 destination = "Verlauf",
+                repetitionsDelta = change,
             )
         }
 }

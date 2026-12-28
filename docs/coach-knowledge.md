@@ -27,3 +27,44 @@ Beast, Strategist, Mentor oder Mix wählen. Alte Stile Direkt, Sachlich und Ruhi
 „Vorlieben merken“ deaktiviert die Nutzung des Auswahlverlaufs und die Personalisierung der Fragevorschläge. Bewertungen lassen sich einzeln entfernen. Zurücksetzen löscht Vorlieben, Erfahrungsangabe, Thema und Impulsverlauf. Trainingshistorie, Geräte und Entscheidungen bleiben erhalten. Die Angaben sind Bestandteil der lokalen Sicherung.
 
 [Redaktionsregister](impulse-5.0.tsv) über python3 tools/check_voice.py erzeugen. 204 kurze und 51 längere neue Texte plus 120 kurze und 24 längere bestehende Texte. Eindeutigkeit und Struktur geprüft. Keine vollständige semantische Einzelprüfung, kein Versprechen, dass ähnlich klingende Texte ausbleiben. Der Kontext „Plan anpassen“ wird bei einer offenen Rücknahme oder bei überschrittenem Zeitbudget mit einer möglichen Satzreduktion eingesetzt. Heute und Trainingsabschluss bieten die Langfassung auf Wunsch direkt an.
+
+## Optionaler KI-Coach über einen eigenen Endpunkt
+
+Für einen privaten Debug-Build die beiden Werte in der Git-ignorierten Datei
+`local.properties` im Projektstamm ergänzen.
+
+```properties
+coachUrl=https://DEIN-PROJEKT.vercel.app/api/coach
+coachAppSecret=DEIN_BESCHRAENKTER_APP_TOKEN
+```
+
+Danach `./gradlew assembleDebug` ausführen und unter Einstellungen → Darstellung im Bereich
+„Coach“ den Schalter „KI-Coach (Online)“ aktivieren. Die Zustimmung ist beim
+ersten Start aus und bleibt auf dem Gerät. Sie wird beim Löschen aller Daten
+zurückgesetzt und ist kein Teil des Backups.
+
+Der Endpunkt nimmt `POST` mit `Content-Type: application/json` sowie
+`Authorization: Bearer <coachAppSecret>` an. Der Request enthält ausschließlich
+`question`, `facts` und `style`. Die Frage wird aus dem lokal erkannten
+Anliegen und Zeitraum formuliert. Beispiele sind eine Trainingsbilanz und ein
+Vergleich der Wiederholungsleistung. `facts` enthält `efforts` mit
+Katalognamen oder „Eigene Übung“ und Satzwerten `loadKg` sowie `reps`,
+`repetitionsDelta`, `painStop` und `truncated`. Die Auswahl reicht über
+höchstens zwölf Übungsblöcke mit je dreißig Sätzen. Für Körpergewichtsübungen
+und unterstützte Varianten bleibt `loadKg` leer. Bei einer gesundheitlichen
+Schutzantwort, fehlender Grundlage oder notwendiger Rückfrage erfolgt kein Aufruf.
+Freitext, Körpermesswerte, Health-Connect-Daten, Notizen und IDs bleiben lokal.
+
+Der Server antwortet mit HTTP 200 und JSON im Format
+`{"answer":"Kurze Einordnung auf Deutsch."}`. Der Text ergänzt die sichtbare
+lokale Antwort und darf nur die vorhandenen Fakten einordnen. Der Server sollte
+den App-Token prüfen, Anfragen begrenzen und Modellzugangsdaten in seinen eigenen
+Umgebungsvariablen halten. Ein in BuildConfig eingebetteter App-Token lässt sich
+aus der Debug-APK auslesen. Verwende deshalb einen separat widerrufbaren, eng
+begrenzten Token und teile die konfigurierte APK nur privat.
+
+Die HTTP-Anfrage hat ein Gesamtlimit von fünf Sekunden einschließlich
+Verbindungsaufbau und Antwort. Fehler, HTTP 429 und ungültige Antworten führen
+ohne Meldung zur lokalen Antwort. Standard- und Release-Builds starten ohne
+Online-Coach-Konfiguration. Der normale Build ohne Online-Coach oder CREW
+enthält keine Internetberechtigung.

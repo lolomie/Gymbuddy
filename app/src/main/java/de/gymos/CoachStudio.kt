@@ -114,11 +114,13 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
     var previous by remember { mutableStateOf<Question?>(null) }
     var dialog by remember { mutableStateOf("") }
     val focus = LocalFocusManager.current
+    val onlineCoach by vm.onlineCoachEnabled.collectAsState()
     val answer by
-        produceState<Answer?>(null, query, a) {
+        produceState<Answer?>(null, query, onlineCoach) {
             value = null
             val request = query ?: return@produceState
-            value = withContext(Dispatchers.Default) { LocalCoach.ask(a, request) }
+            val engine = if (onlineCoach) configuredOnlineCoach else LocalCoach
+            value = withContext(Dispatchers.Default) { engine.answer(a, request) }
         }
     fun send(raw: String) {
         if (raw.isBlank()) return
@@ -137,7 +139,7 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
         text = ""
     }
     Sheet("Frag deinen Coach", close) {
-        Label("Lokal · ohne Cloud-KI")
+        Label(if (onlineCoach) "KI-Coach aktiv" else "Lokal · ohne Cloud-KI")
         if (query == null) {
             Title("Was willst du wissen?")
             val chips =
@@ -173,6 +175,12 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
                 Panel {
                     Label(ans.kind)
                     Text(ans.text, fontSize = 17.sp, lineHeight = 25.sp)
+                }
+                ans.onlineExplanation?.let { explanation ->
+                    Panel {
+                        Label("KI-Einordnung")
+                        Text(explanation, fontSize = 17.sp, lineHeight = 25.sp)
+                    }
                 }
                 ans.options.forEach { e -> Route(e.label) { query = q.copy(exercise = e.id) } }
                 if (ans.evidence.isNotEmpty())
@@ -216,7 +224,7 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
             }) {
                 Text("Neue Unterhaltung")
             }
-        Hint("Fragen bleiben nur in dieser Ansicht.")
+        Hint("Dein Fragetext bleibt auf diesem Gerät.")
     }
     when (dialog) {
         "Belege" ->

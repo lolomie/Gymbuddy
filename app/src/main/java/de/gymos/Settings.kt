@@ -210,6 +210,24 @@ fun Settings(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit, close: 
                         Toggle("Animationen", data.options.animation) { on ->
                             vm.runAction { changeOptions { it.copy(animation = on) } }
                         }
+                        val onlineCoach by vm.onlineCoachEnabled.collectAsState()
+                        Label("Coach")
+                        if (onlineCoachConfigured) {
+                            Toggle("KI-Coach (Online)", onlineCoach, vm::setOnlineCoach)
+                            Hint(
+                                "Bei Bilanz und Satzvergleich kann dein KI-Endpunkt ausgewählte Übungs- und Satzwerte erhalten."
+                            )
+                        } else {
+                            ListItem(
+                                headlineContent = { Text("KI-Coach (Online)") },
+                                supportingContent = {
+                                    Text("Für diesen Build ist kein KI-Endpunkt eingerichtet.")
+                                },
+                                trailingContent = {
+                                    Switch(checked = false, onCheckedChange = null, enabled = false)
+                                },
+                            )
+                        }
                         Toggle("Motivation", data.options.quotes) { on ->
                             vm.runAction { changeOptions { it.copy(quotes = on) } }
                         }
@@ -309,7 +327,10 @@ fun Settings(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit, close: 
                                 "Alle Daten löschen",
                                 "Alle Trainings, Ziele, Messwerte, Notizen und Einstellungen endgültig löschen?",
                             ) {
-                                vm.runAction(close) { restore(Snapshot(exercises = catalog)) }
+                                vm.runAction(close) {
+                                    context.preferences.edit { it.remove(onlineCoachKey) }
+                                    restore(Snapshot(exercises = catalog))
+                                }
                             }
                         }
                     }
