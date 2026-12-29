@@ -12,6 +12,7 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun OnlineKnowledgeSheet(client: OnlineKnowledgeClient, close: () -> Unit) {
     var topic by remember { mutableStateOf<OnlineKnowledgeTopic?>(null) }
+    var question by remember { mutableStateOf("") }
     var consent by remember { mutableStateOf(false) }
     var choosing by remember { mutableStateOf(false) }
     var showSources by remember { mutableStateOf(false) }
@@ -30,12 +31,25 @@ internal fun OnlineKnowledgeSheet(client: OnlineKnowledgeClient, close: () -> Un
     }) {
         Label("Allgemeines Wissen · optional")
         Hint("Zehn feste Themen. Dein persönlicher Offline-Coach bleibt verfügbar.")
+        OutlinedTextField(question, { raw ->
+            clearRequest()
+            question = raw.take(221) // 221 sentinel is rejected, never accepts a truncated long input
+            topic = recognizeOnlineKnowledgeTopic(question)
+            showSources = false
+        }, Modifier.fillMaxWidth(), label = { Text("Frage oder Thema · bleibt lokal") },
+            placeholder = { Text("Was bedeutet RIR?") }, maxLines = 3, shape = rounded)
+        if (question.isNotBlank()) {
+            val recognized = topic
+            Hint(if (recognized != null) "Erkanntes Thema: ${recognized.editorial.label}. Online wird nur dieses allgemeine Thema erklärt, nicht dein genauer Fragetext."
+                else "Nicht eindeutig erkannt. Diese Frage bleibt lokal. Für persönliche Fragen nutze den Offline-Coach.")
+            TextButton(onClick = { clearRequest(); question = ""; topic = null; showSources = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Frage löschen") }
+        }
         Box {
             Action((topic?.editorial?.label ?: "Thema auswählen") + " ▾") { choosing = true }
             DropdownMenu(choosing, { choosing = false }) {
                 OnlineKnowledgeTopic.entries.forEach { option ->
                     DropdownMenuItem(text = { Text(option.editorial.label) }, onClick = {
-                        clearRequest(); topic = option; showSources = false; choosing = false
+                        clearRequest(); question = ""; topic = option; showSources = false; choosing = false
                     }, modifier = Modifier.heightIn(min = 48.dp))
                 }
             }
