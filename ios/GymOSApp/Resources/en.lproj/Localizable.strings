@@ -215,3 +215,6 @@
 "crew.profileControls" = "Account recovery, logout, export and account deletion will be available only after secure account integration. Local training stays separate.";
 "crew.exactUsername" = "Exact username search";
 "crew.findPreview" = "A future search will require a CREW account and the exact username. There is no public directory or location filter. Search is not connected yet.";
+
+"history.previous" = "Previous";
+"history.next" = "Next";

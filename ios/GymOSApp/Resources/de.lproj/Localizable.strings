@@ -215,3 +215,6 @@
 "crew.profileControls" = "Wiederherstellung, Abmeldung, Export und Kontolöschung folgen erst mit geprüfter Kontoanbindung. Dein lokales Training bleibt getrennt.";
 "crew.exactUsername" = "Genauer Benutzername";
 "crew.findPreview" = "Die spätere Suche benötigt ein CREW-Konto und den genauen Benutzernamen. Es gibt kein öffentliches Verzeichnis oder Standortfilter. Die Suche ist noch nicht angebunden.";
+
+"history.previous" = "Zurück";
+"history.next" = "Weiter";

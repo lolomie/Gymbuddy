@@ -142,8 +142,8 @@ struct TrainingPreview: View {
                 if let session = data.live {
                     TrainingLive(session: session, data: data).id(session.id)
                 } else {
-                    if let last = model.lastCompletedSessionID, let review = data.reviewCompletedSession(last) {
-                        CompletedReviewCard(review: review, data: data)
+                    if let last = model.lastCompletedSessionID {
+                        AsyncCompletedReview(sessionID: last)
                     }
                     LocalPlansView(data: data)
                     GymCard {
@@ -159,7 +159,7 @@ struct TrainingPreview: View {
                     }
                     CardioEntry()
                 }
-                WorkoutHistory(data: data)
+                WorkoutHistory()
             } else if model.busy || model.failure == nil {
                 ProgressView(copy("workout.loading"))
             } else {
@@ -188,7 +188,7 @@ struct CoachPreview: View {
                 Text(copy("coach.heading")).font(.title2.weight(.black)).accessibilityAddTraits(.isHeader)
                 GymHint(title: copy("coach.detail"))
             }
-            if let data = model.snapshot, let last = data.history.first, let review = data.reviewCompletedSession(last.id) { CompletedReviewCard(review: review, data: data) }
+            if let last = model.readState?.index.history.first { AsyncCompletedReview(sessionID: last.id) }
             else { GymHint(title: copy("review.empty")) }
             GymFeatureNotice(title: copy("coach.ask"), detail: copy("coach.ask.detail"), icon: "bubble.left.and.bubble.right")
             GymFeatureNotice(title: copy("coach.review"), detail: copy("coach.review.detail"), icon: "calendar")
@@ -202,9 +202,9 @@ struct ProgressPreview: View {
     var body: some View {
         GymPage {
             GymHeading(title: copy("tab.progress"))
-            if let data = model.snapshot {
+            if model.snapshot != nil {
                 CardioEntry()
-                WorkoutHistory(data: data)
+                WorkoutHistory()
             }
             else { GymHint(title: copy(model.failure == .load ? "error.load" : "workout.loading")) }
             GymFeatureNotice(title: copy("progress.trend"), detail: copy("progress.trend.detail"), icon: "chart.line.uptrend.xyaxis")

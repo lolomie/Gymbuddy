@@ -7,7 +7,17 @@ import SwiftUI
 @MainActor
 final class LocalTrainingModel: ObservableObject {
     enum Failure: String { case load, save, input, active, empty }
-    @Published private(set) var snapshot: GymSnapshot?
+    struct ReadState {
+        let snapshot: GymSnapshot
+        let index: GymHistoryIndex
+        let revision = UUID()
+    }
+    @Published private(set) var readState: ReadState?
+    var snapshot: GymSnapshot? { readState?.snapshot }
+    private func publish(_ value: GymSnapshot) async {
+        let index = await Task.detached(priority: .userInitiated) { GymHistoryIndex(value) }.value
+        readState = ReadState(snapshot: value, index: index)
+    }
     @Published private(set) var busy = false
     @Published var failure: Failure?
     @Published private(set) var lastCompletedSessionID: String?
@@ -20,7 +30,7 @@ final class LocalTrainingModel: ObservableObject {
         do {
             let opened = try await Task.detached(priority: .userInitiated) { try GymStore.openDefault() }.value
             store = opened
-            snapshot = await opened.snapshot()
+            await publish(await opened.snapshot())
             failure = nil
         } catch { failure = .load }
     }
@@ -31,7 +41,7 @@ final class LocalTrainingModel: ObservableObject {
         defer { busy = false }
         do {
             try await store.update(change)
-            snapshot = await store.snapshot()
+            await publish(await store.snapshot())
             failure = nil
             return true
         } catch {
@@ -98,7 +108,9 @@ final class LocalTrainingModel: ObservableObject {
 
     func finish(sessionID: String) async {
         guard let data = snapshot, data.live?.id == sessionID,
-              data.movesOf(sessionID).flatMap({ data.setsOf($0.id) }).contains(where: \.confirmed) else {
+              readState?.index.movesOf(sessionID).contains(where: { move in
+                  readState?.index.setsOf(move.id).contains(where: \.confirmed) == true
+              }) == true else {
             failure = .empty; return
         }
         if await transact({ data in
@@ -127,8 +139,8 @@ struct TrainingLive: View {
             Text(session.name).font(.title2.weight(.black)).accessibilityAddTraits(.isHeader)
             Text(copy("workout.active")).font(.caption.weight(.bold)).foregroundStyle(palette.accent)
                 .accessibilityIdentifier("workout.active")
-            ForEach(data.movesOf(session.id)) { move in
-                if let exercise = data.exercise(move.exercise) {
+            ForEach((model.readState?.index.movesOf(session.id) ?? [])) { move in
+                if let exercise = model.readState?.index.exercise(move.exercise) {
                     Button { exerciseID = exercise.id } label: {
                         HStack(alignment: .firstTextBaseline) {
                             Text(exercise.name).font(.headline)
@@ -137,10 +149,10 @@ struct TrainingLive: View {
                         }.frame(minHeight: 48)
                     }.buttonStyle(.plain).foregroundStyle(palette.accent)
                     .accessibilityAddTraits(exerciseID == exercise.id ? .isSelected : [])
-                    if data.setsOf(move.id).contains(where: { !$0.confirmed }) {
+                    if (model.readState?.index.setsOf(move.id) ?? []).contains(where: { !$0.confirmed }) {
                         GymHint(title: "\(move.goal.count) × \(move.goal.low)–\(move.goal.high) \(copy("workout.reps"))")
                     }
-                    ForEach(data.setsOf(move.id).filter(\.confirmed)) { row in
+                    ForEach((model.readState?.index.setsOf(move.id) ?? []).filter(\.confirmed)) { row in
                         Label("\(row.kg.formatted(.number.locale(locale))) kg × \(row.reps)", systemImage: "checkmark.circle.fill")
                             .foregroundStyle(palette.text).accessibilityIdentifier("workout.confirmedSet")
                     }
@@ -181,7 +193,7 @@ struct TrainingLive: View {
                 .buttonStyle(.bordered).frame(minHeight: 48).disabled(model.busy)
                 .accessibilityIdentifier("workout.finish")
         }
-        .onAppear { if exerciseID == nil { exerciseID = data.movesOf(session.id).first?.exercise } }
+        .onAppear { if exerciseID == nil { exerciseID = (model.readState?.index.movesOf(session.id) ?? []).first?.exercise } }
         .sheet(isPresented: $showCatalogue) {
             NavigationStack {
                 ExerciseSelection(exercises: data.exercises) { exercise in exerciseID = exercise.id; showCatalogue = false }
@@ -227,24 +239,88 @@ struct ExerciseSelection: View {
     }
 }
 
+/// Result belongs to a single committed revision, selected session and local timezone.
+private struct ReviewLoadKey: Hashable {
+    let revision: UUID
+    let sessionID: String
+    let zone: TimeZone
+}
+
+@MainActor
+struct AsyncCompletedReview: View {
+    @Environment(\.gymCopy) private var copy
+    @EnvironmentObject private var model: LocalTrainingModel
+    let sessionID: String
+    var detailsOnly = false
+    @State private var result: CompletedSessionReview?
+    @State private var resultKey: ReviewLoadKey?
+
+    var body: some View {
+        if let state = model.readState {
+            let key = ReviewLoadKey(revision: state.revision, sessionID: sessionID, zone: .current)
+            Group {
+                if resultKey == key {
+                    if let review = result {
+                        if detailsOnly { ReviewDetails(review: review, data: state.snapshot) }
+                        else { CompletedReviewCard(review: review, data: state.snapshot) }
+                    } else { GymHint(title: copy("review.empty")) }
+                } else { ProgressView(copy("workout.loading")) }
+            }
+            .task(id: key) {
+                result = nil; resultKey = nil
+                let index = state.index
+                let worker = Task.detached(priority: .userInitiated) {
+                    index.reviewCompletedSession(key.sessionID, timeZone: key.zone)
+                }
+                let loaded = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
+                guard !Task.isCancelled, model.readState?.revision == key.revision else { return }
+                result = loaded; resultKey = key
+            }
+        }
+    }
+}
+
 struct WorkoutHistory: View {
     @Environment(\.gymCopy) private var copy
     @Environment(\.locale) private var locale
-    let data: GymSnapshot
+    @EnvironmentObject private var model: LocalTrainingModel
+    @State private var page = 0
+    @State private var expandedID: String?
+    private let pageSize = 20
+
     var body: some View {
         GymCard {
             Text(copy("progress.history")).font(.headline).accessibilityAddTraits(.isHeader)
-            if data.history.isEmpty { GymHint(title: copy("workout.historyEmpty")) }
-            else {
-                ForEach(data.history) { session in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(session.name).font(.headline)
-                        Text(Date(timeIntervalSince1970: Double(session.start) / 1000).formatted(.dateTime.year().month().day().locale(locale)))
-                        Text("\(copy("workout.volume")): \(GymMetrics.completedSessionVolume(data, sessionID: session.id).formatted(.number.locale(locale))) kg")
-                        if let review = data.reviewCompletedSession(session.id) {
-                            DisclosureGroup(copy("review.details")) { ReviewDetails(review: review, data: data) }
-                        }
-                    }.accessibilityIdentifier("workout.historyEntry")
+            if let state = model.readState {
+                let total = state.index.history.count
+                let lastPage = max(0, (total - 1) / pageSize)
+                let safePage = min(page, lastPage)
+                let offset = safePage * pageSize
+                if total == 0 { GymHint(title: copy("workout.historyEmpty")) }
+                else {
+                    ForEach(state.index.page(offset: offset, limit: pageSize)) { session in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(session.name).font(.headline)
+                            Text(Date(timeIntervalSince1970: Double(session.start) / 1000).formatted(.dateTime.year().month().day().locale(locale)))
+                            Text("\(copy("workout.volume")): \(state.index.completedVolume(session.id).formatted(.number.locale(locale))) kg")
+                            DisclosureGroup(copy("review.details"), isExpanded: Binding(
+                                get: { expandedID == session.id },
+                                set: { expandedID = $0 ? session.id : nil }
+                            )) {
+                                if expandedID == session.id {
+                                    AsyncCompletedReview(sessionID: session.id, detailsOnly: true).id(session.id)
+                                }
+                            }.frame(minHeight: 48)
+                        }.accessibilityIdentifier("workout.historyEntry")
+                    }
+                    GymHint(title: "\(offset + 1)–\(min(total, offset + pageSize)) / \(total)")
+                    HStack {
+                        Button(copy("history.previous")) { page = max(0, safePage - 1); expandedID = nil }
+                            .frame(minHeight: 48).disabled(safePage == 0)
+                        Spacer()
+                        Button(copy("history.next")) { page = safePage + 1; expandedID = nil }
+                            .frame(minHeight: 48).disabled(safePage >= lastPage)
+                    }
                 }
             }
         }
