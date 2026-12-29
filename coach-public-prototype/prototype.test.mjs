@@ -54,7 +54,7 @@ const proof=(f,h,n)=>({deviceHash:h,challengeHash:hash(n),expiresAt:f.now()+3000
   let calls=0,challenges=0;
   const verifier=async p=>{challenges++;assert.equal(p.deviceHash,h);return {deviceHash:h,challengeHash:await hashText(p.nonce),expiresAt:f.now()+300000}};
   const provider=async inputs=>{calls++;assert.deepEqual(Object.keys(inputs).sort(),['facts','style','topic']);assert.equal(inputs.facts,null);throw Error('synthetic outage')};
-  const enroll={action:'enroll',challengeToken:'synthetic-proof',challengeNonce:nonce};
+  const enroll={action:'enroll',challengeToken:'synthetic-proof',challengeNonce:nonce,optInConfirmed:true};
   const off=createPublicHandler({ledger:f.ledger,provider,challengeVerifier:verifier,reserveFor:()=>50});
   assert.equal((await off(req(enroll))).status,503);assert.equal(challenges,0);
   const on=createPublicHandler({ledger:f.ledger,flags:{enabled:true,freeConfirmed:true,enrollment:true,inference:true},provider,challengeVerifier:verifier,reserveFor:()=>50});

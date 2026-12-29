@@ -1,8 +1,8 @@
 import {CONSENT,hashText,validBearer} from "./ledger.mjs";
 import {topicFor,applicationAnswer} from "./catalog.mjs";
+import {ACTION,validNonce,generateNonce} from "./turnstile.mjs";
 const STYLE=new Set(["Beast","Strategist","Mentor","Mix"]);
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const NONCE=/^[A-Za-z0-9_-]{43}$/;
 const keys=(b,allowed)=>b!==null&&typeof b==="object"&&!Array.isArray(b)&&Object.keys(b).length===allowed.length&&allowed.every(k=>Object.hasOwn(b,k));
 const response=(n,b)=>new Response(JSON.stringify(b),{status:n,headers:{"Content-Type":"application/json","Cache-Control":"no-store"}});
 const fail=(n,error)=>response(n,{error});
@@ -24,12 +24,12 @@ const stateResponse=s=>s==="unauthorized"?fail(401,"unauthorized"):s==="rate_lim
 // A challenge verifier MUST validate a genuine, single-use Turnstile Siteverify reply, exact hostname/action,
 // challenge nonce/cdata bound to this device digest by its own server-side issuance store; 5-minute lifetime.
 // Never trust proof from request body or a client boolean. No provider/verification endpoints implemented here.
-export function createPublicHandler({ledger, flags={}, challengeVerifier=null, provider=null, reserveFor=null}){
+export function createPublicHandler({ledger, flags={}, challengeVerifier=null, provider=null, reserveFor=null,nonceFactory=generateNonce}){
   return async req=>{
     if(new URL(req.url).pathname!=="/v1/public-coach"||req.method!=="POST")return fail(404,"not_found");
     const bearer=validBearer(req.headers.get("authorization"));if(!bearer)return fail(401,"unauthorized");
     const b=await readBody(req);
-    if(!b||b.consent!==CONSENT||!["enroll","verify","ask","revoke"].includes(b.action))return fail(400,"invalid");
+    if(!b||b.consent!==CONSENT||!["challenge","enroll","rotate","verify","ask","revoke"].includes(b.action))return fail(400,"invalid");
     const hash=await hashText(bearer);
     try{
       if(b.action==="revoke"){
@@ -41,11 +41,26 @@ export function createPublicHandler({ledger, flags={}, challengeVerifier=null, p
         if(!keys(b,["action","consent"]))return fail(400,"invalid");
         return await ledger.verify(hash)==="ok"?response(200,{authorized:true}):fail(401,"unauthorized");
       }
+      if(b.action==="challenge"){
+        if(flags.enrollment!==true||typeof challengeVerifier!=="function"||typeof ledger.issueChallenge!=="function")return fail(503,"disabled");
+        if(!keys(b,["action","consent","optInConfirmed"])||b.optInConfirmed!==true)return fail(400,"invalid");
+        const nonce=nonceFactory();if(!validNonce(nonce))return fail(503,"unavailable");
+        const issued=await ledger.issueChallenge(hash,await hashText(nonce));
+        return issued?.status==="ok"?response(200,{nonce,action:ACTION,expiresAt:issued.expiresAt}):stateResponse(issued?.status);
+      }
+      if(b.action==="rotate"){
+        if(flags.enrollment!==true||typeof ledger.rotate!=="function")return fail(503,"disabled");
+        if(!keys(b,["action","consent","optInConfirmed"])||b.optInConfirmed!==true)return fail(400,"invalid");
+        const next=validBearer("Bearer "+(req.headers.get("x-coach-rotate-token")??""));
+        if(!next)return fail(400,"invalid");
+        const state=await ledger.rotate(hash,await hashText(next));
+        return state==="ok"?response(200,{rotated:true}):stateResponse(state);
+      }
       if(b.action==="enroll"){
         if(flags.enrollment!==true||typeof challengeVerifier!=="function")return fail(503,"disabled");
-        if(!keys(b,["action","consent","challengeToken","challengeNonce"])||
-          typeof b.challengeToken!=="string"||b.challengeToken.length<1||b.challengeToken.length>2048||
-          typeof b.challengeNonce!=="string"||!NONCE.test(b.challengeNonce))return fail(400,"invalid");
+        if(!keys(b,["action","consent","challengeToken","challengeNonce","optInConfirmed"])||
+          b.optInConfirmed!==true||typeof b.challengeToken!=="string"||b.challengeToken.length<1||b.challengeToken.length>2048||
+          !validNonce(b.challengeNonce))return fail(400,"invalid");
         const proof=await challengeVerifier({token:b.challengeToken,nonce:b.challengeNonce,deviceHash:hash});
         if(!proof||proof.deviceHash!==hash||proof.challengeHash!==await hashText(b.challengeNonce))return fail(401,"unauthorized");
         const status=await ledger.enroll(hash,proof);
