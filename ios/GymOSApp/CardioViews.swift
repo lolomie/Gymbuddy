@@ -22,8 +22,8 @@ struct CardioEntry: View {
     var body: some View {
         GymCard {
             Label(copy("cardio.title"), systemImage: "figure.cooldown").font(.title3.weight(.bold)).foregroundStyle(palette.text)
-            if let data = model.snapshot, let today = CardioCalendar.epochDay() {
-                let summary = data.cardioSummary(from: today, through: today)
+            if let state = model.readState, let today = CardioCalendar.epochDay() {
+                let summary = state.cardioIndex.dailySummary(today)
                 GymHint(title: summary.sessionCount == 0 ? copy("cardio.emptyToday") : "\(summary.minutes) " + copy("cardio.min") + " · \(summary.sessionCount) " + copy("cardio.sessions"))
             } else { GymHint(title: copy("workout.loading")) }
             Button(copy("cardio.open")) { showCardio = true }
@@ -39,6 +39,14 @@ private struct CardioEditRoute: Identifiable {
     let row: CardioSession?
 }
 
+private struct CardioQueryKey: Hashable, Sendable {
+    let revision: UUID
+    let first: Int64
+    let last: Int64
+    let modality: CardioModality?
+    let page: Int
+}
+
 @MainActor
 private struct CardioHistoryPage: View {
     @Environment(\.gymCopy) private var copy
@@ -49,7 +57,9 @@ private struct CardioHistoryPage: View {
     @State private var editor: CardioEditRoute?
     @State private var filter: CardioModality?
     @State private var period = 7
-    @State private var limit = 20
+    @State private var page = 0
+    @State private var result: CardioHistoryPageResult?
+    @State private var resultKey: CardioQueryKey?
     @State private var deleteTarget: CardioSession?
     @State private var showDelete = false
     var body: some View {
@@ -58,35 +68,62 @@ private struct CardioHistoryPage: View {
             GymHint(title: copy("cardio.separate"))
             Button(copy("cardio.add")) { editor = CardioEditRoute(row: nil) }
                 .buttonStyle(GymPrimaryStyle()).disabled(model.busy || model.snapshot == nil).accessibilityIdentifier("cardio.add")
-            if let data = model.snapshot, let today = CardioCalendar.epochDay() {
+            if let state = model.readState, let today = CardioCalendar.epochDay() {
                 let first = period == 0 ? Int64(0) : max(0, today - Int64(period - 1))
                 // An existing local-date record can be a day ahead after timezone changes; all-time never hides it.
-                let last = period == 0 ? max(today, data.cardio.map(\.day).max() ?? today) : today
-                CardioTotals(data: data, first: first, today: last, filter: filter, period: $period)
-                GymCard {
-                    Text(copy("cardio.history")).font(.headline).accessibilityAddTraits(.isHeader)
-                    Picker(copy("cardio.modality"), selection: $filter) {
-                        Text(copy("cardio.allModalities")).tag(CardioModality?.none)
-                        ForEach(CardioModality.allCases, id: \.self) { item in Text(cardioLabel(item, copy: copy)).tag(Optional(item)) }
-                    }.pickerStyle(.menu)
-                    let rows = data.cardioHistory.filter { $0.day >= first && $0.day <= last && (filter == nil || $0.modality == filter) }
-                    if rows.isEmpty { GymHint(title: copy("cardio.empty")) }
-                    ForEach(Array(rows.prefix(limit))) { row in
-                        DisclosureGroup {
-                            CardioRowDetails(row: row)
-                            Button(copy("cardio.edit")) { editor = CardioEditRoute(row: row) }
-                                .buttonStyle(.bordered).frame(minHeight: 48).disabled(model.busy).accessibilityIdentifier("cardio.edit.\(row.id)")
-                            Button(copy("cardio.delete"), role: .destructive) { deleteTarget = row; showDelete = true }
-                                .frame(minHeight: 48).disabled(model.busy).accessibilityIdentifier("cardio.delete.\(row.id)")
-                        } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(cardioLabel(row.modality, copy: copy)).font(.headline)
-                                GymHint(title: (cardioDisplayDate(row.day)?.formatted(.dateTime.year().month().day().locale(locale)) ?? "–") + " · \(row.minutes) " + copy("cardio.min"))
-                            }.frame(minHeight: 48)
-                        }.accessibilityIdentifier("cardio.row.\(row.id)")
+                let last = period == 0 ? max(today, state.cardioIndex.latestDay ?? today) : today
+                let key = CardioQueryKey(revision: state.revision, first: first, last: last, modality: filter, page: page)
+                let current = resultKey == key ? result : nil
+                VStack(alignment: .leading, spacing: 16) {
+                    CardioTotals(result: current, filter: filter, period: $period)
+                    GymCard {
+                        Text(copy("cardio.history")).font(.headline).accessibilityAddTraits(.isHeader)
+                        Picker(copy("cardio.modality"), selection: $filter) {
+                            Text(copy("cardio.allModalities")).tag(CardioModality?.none)
+                            ForEach(CardioModality.allCases, id: \.self) { item in Text(cardioLabel(item, copy: copy)).tag(Optional(item)) }
+                        }.pickerStyle(.menu)
+                        if let current {
+                            if current.rows.isEmpty { GymHint(title: copy("cardio.empty")) }
+                            ForEach(current.rows) { row in
+                                DisclosureGroup {
+                                    CardioRowDetails(row: row)
+                                    Button(copy("cardio.edit")) { editor = CardioEditRoute(row: row) }
+                                        .buttonStyle(.bordered).frame(minHeight: 48).disabled(model.busy).accessibilityIdentifier("cardio.edit.\(row.id)")
+                                    Button(copy("cardio.delete"), role: .destructive) { deleteTarget = row; showDelete = true }
+                                        .frame(minHeight: 48).disabled(model.busy).accessibilityIdentifier("cardio.delete.\(row.id)")
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(cardioLabel(row.modality, copy: copy)).font(.headline)
+                                        GymHint(title: (cardioDisplayDate(row.day)?.formatted(.dateTime.year().month().day().locale(locale)) ?? "–") + " · \(row.minutes) " + copy("cardio.min"))
+                                    }.frame(minHeight: 48)
+                                }.accessibilityIdentifier("cardio.row.\(row.id)")
+                            }
+                            if current.pageCount > 1 {
+                                let offset = current.page * current.pageSize
+                                GymHint(title: "\(offset + 1)–\(min(current.summary.sessionCount, offset + current.rows.count)) / \(current.summary.sessionCount)")
+                                HStack {
+                                    Button(copy("history.previous")) { page = max(0, current.page - 1) }
+                                        .frame(minHeight: 48).disabled(current.page == 0).accessibilityIdentifier("cardio.previous")
+                                    Spacer()
+                                    Button(copy("history.next")) { page = current.page + 1 }
+                                        .frame(minHeight: 48).disabled(current.page + 1 >= current.pageCount).accessibilityIdentifier("cardio.next")
+                                }
+                            }
+                        } else { ProgressView(copy("workout.loading")) }
                     }
-                    if rows.count > limit { Button(copy("cardio.more")) { limit += 20 }.frame(minHeight: 48) }
                 }
+                .task(id: key) {
+                    result = nil; resultKey = nil
+                    let index = state.cardioIndex
+                    let worker = Task.detached(priority: .userInitiated) {
+                        index.query(from: key.first, through: key.last, modality: key.modality, page: key.page)
+                    }
+                    let loaded = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
+                    guard !Task.isCancelled, model.readState?.revision == key.revision, let loaded else { return }
+                    result = loaded; resultKey = key
+                }
+                .onChange(of: period) { _, _ in page = 0 }
+                .onChange(of: filter) { _, _ in page = 0 }
             }
             if model.failure == .save { GymHint(title: copy("error.save")) }
         }
@@ -105,9 +142,7 @@ private struct CardioHistoryPage: View {
 private struct CardioTotals: View {
     @Environment(\.gymCopy) private var copy
     @Environment(\.locale) private var locale
-    let data: GymSnapshot
-    let first: Int64
-    let today: Int64
+    let result: CardioHistoryPageResult?
     let filter: CardioModality?
     @Binding var period: Int
     var body: some View {
@@ -117,29 +152,30 @@ private struct CardioTotals: View {
                 Text(copy("cardio.last30")).tag(30)
                 Text(copy("cardio.allTime")).tag(0)
             }.pickerStyle(.menu)
-            let summary = data.cardioSummary(from: first, through: today, modality: filter)
-            Text("\(summary.minutes) " + copy("cardio.min")).font(.largeTitle.weight(.black))
-            GymHint(title: "\(summary.sessionCount) " + copy("cardio.sessions"))
-            if let distance = summary.recordedDistanceMeters {
-                Text((Double(distance)/1000).formatted(.number.locale(locale)) + " km · " + copy("cardio.recordedDistance"))
-                GymHint(title: "\(summary.distanceRecordedSessionCount)/\(summary.sessionCount) " + copy("cardio.measuredCount"))
-            }
-            if filter == nil {
-                DisclosureGroup(copy("cardio.byModality")) {
-                    ForEach(CardioModality.allCases, id: \.self) { modality in
-                        let scoped = data.cardioSummary(from: first, through: today, modality: modality)
-                        if scoped.sessionCount > 0 {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(cardioLabel(modality, copy: copy)).font(.headline)
-                                Text("\(scoped.minutes) " + copy("cardio.min") + " · \(scoped.sessionCount) " + copy("cardio.sessions"))
-                                if let distance = scoped.recordedDistanceMeters {
-                                    GymHint(title: (Double(distance)/1000).formatted(.number.locale(locale)) + " km · \(scoped.distanceRecordedSessionCount)/\(scoped.sessionCount) " + copy("cardio.measuredCount"))
-                                }
-                            }.padding(.vertical, 4)
+            if let result {
+                let summary = result.summary
+                Text("\(summary.minutes) " + copy("cardio.min")).font(.largeTitle.weight(.black))
+                GymHint(title: "\(summary.sessionCount) " + copy("cardio.sessions"))
+                if let distance = summary.recordedDistanceMeters {
+                    Text((Double(distance)/1000).formatted(.number.locale(locale)) + " km · " + copy("cardio.recordedDistance"))
+                    GymHint(title: "\(summary.distanceRecordedSessionCount)/\(summary.sessionCount) " + copy("cardio.measuredCount"))
+                }
+                if filter == nil {
+                    DisclosureGroup(copy("cardio.byModality")) {
+                        ForEach(CardioModality.allCases, id: \.self) { modality in
+                            if let scoped = result.byModality[modality], scoped.sessionCount > 0 {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(cardioLabel(modality, copy: copy)).font(.headline)
+                                    Text("\(scoped.minutes) " + copy("cardio.min") + " · \(scoped.sessionCount) " + copy("cardio.sessions"))
+                                    if let distance = scoped.recordedDistanceMeters {
+                                        GymHint(title: (Double(distance)/1000).formatted(.number.locale(locale)) + " km · \(scoped.distanceRecordedSessionCount)/\(scoped.sessionCount) " + copy("cardio.measuredCount"))
+                                    }
+                                }.padding(.vertical, 4)
+                            }
                         }
                     }
                 }
-            }
+            } else { ProgressView(copy("workout.loading")) }
         }
     }
 }

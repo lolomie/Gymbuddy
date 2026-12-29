@@ -10,13 +10,16 @@ final class LocalTrainingModel: ObservableObject {
     struct ReadState {
         let snapshot: GymSnapshot
         let index: GymHistoryIndex
+        let cardioIndex: CardioHistoryIndex
         let revision = UUID()
     }
     @Published private(set) var readState: ReadState?
     var snapshot: GymSnapshot? { readState?.snapshot }
     private func publish(_ value: GymSnapshot) async {
-        let index = await Task.detached(priority: .userInitiated) { GymHistoryIndex(value) }.value
-        readState = ReadState(snapshot: value, index: index)
+        let (index, cardioIndex) = await Task.detached(priority: .userInitiated) {
+            (GymHistoryIndex(value), CardioHistoryIndex(value.cardio))
+        }.value
+        readState = ReadState(snapshot: value, index: index, cardioIndex: cardioIndex)
     }
     @Published private(set) var busy = false
     @Published var failure: Failure?
