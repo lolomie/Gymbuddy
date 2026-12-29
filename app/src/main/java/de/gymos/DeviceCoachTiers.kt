@@ -30,9 +30,16 @@ internal object DeviceCoachTiers {
         DeviceCoachArtifact.URL, DeviceCoachArtifact.STORE_NAME, "Apache-2.0",
     )
 
-    // Also under review: Qwen3-0.6B-int4 no-think, ~347 MB, multilingual.
-    // Only the moving HEAD file pointer has been verified; do not download or offer
-    // this candidate until exact pinned artifact, native runtime and weak-device tests pass.
+    // Metadata verified against the immutable artifact pointer only; not a download option.
+    val multilingualCompactCandidate = LocalModelCandidate(
+        DeviceCoachTier.LITE, "Qwen3-0.6B INT4 (no-think)", 347_251_840L,
+        "2df6821ec12702dafd33915e7a1a1adc7c4b053f3672fd9555dfaf3a114c4139",
+        "6aa2daf8aba4aa456797fb8040b36a3948bcfda7",
+        "https://huggingface.co/litert-community/Qwen3-0.6B-int4/resolve/6aa2daf8aba4aa456797fb8040b36a3948bcfda7/qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm",
+        "qwen3-0.6b-int4-compact.litertlm", "Apache-2.0",
+    )
+    // Runtime 0.13.1 compatibility, German quality, actual ARM RAM measurement and
+    // compact context (maximum 1280) still require verification. Never activate here.
     // Deliberately locked in source, not a mutable preference or server flag.
     // Revisit only after verified matching runtime architecture, model config/tokenizer,
     // target locale and physical ARM stability/memory acceptance.

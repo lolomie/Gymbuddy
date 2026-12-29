@@ -40,7 +40,7 @@ fun DeviceCoachSettings(onLocalPreferenceChanged: (Boolean) -> Unit) {
             !state.runtimeAvailable -> Hint("In diesem Build nicht enthalten. Der Offline-Coach funktioniert weiterhin.")
             !state.supportedDevice -> Hint("Dieses Gerät erfüllt die aktuellen Anforderungen nicht. Der Offline-Coach bleibt verfügbar.")
             else -> {
-                Hint(if (state.installed) "Modell installiert · ohne Internet nutzbar" else "Optional · einmalig 614 MB · danach offline")
+                Hint(if (state.installed) "Modell installiert · lokal, wenn Ressourcen ausreichen" else "Optional · einmalig 614 MB · danach offline")
                 state.progress?.let { progress ->
                     Text("Modell wird geprüft · ${(progress * 100).toInt()} %")
                     LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
@@ -65,14 +65,16 @@ fun DeviceCoachSettings(onLocalPreferenceChanged: (Boolean) -> Unit) {
                         if (openError) Hint("Kein Browser verfügbar. Importiere die geprüfte Modelldatei manuell.")
                     }
                 }
-                state.message?.let { Hint(it) }
-                if (!state.busy) TextButton(onClick = { scope.launch { technicalStatus = device.technicalStatus() } }) { Text("Technischen Status anzeigen") }
-                technicalStatus?.let { Hint(it); Hint("Nur lokal sichtbar. Keine Fragen, Trainingsdaten oder Protokollinhalte werden übertragen.") }
                 TextButton(onClick = { showInfo = !showInfo }) { Text(if (showInfo) "Weniger anzeigen" else "Datenschutz & Anforderungen") }
                 if (showInfo) {
                     Hint("Qwen3-0.6B (Apache 2.0) verarbeitet ausgewählte Trainingsfakten auf deinem Gerät. Keine Namen, Notizen oder die Freitextfrage im Modell-Prompt. Keine Anmeldung nötig. Der optionale Download öffnet einen Browser; GYM.OS sendet keine Trainingsdaten dorthin. Empfohlen sind ein modernes 64-Bit-ARM-Gerät, mindestens 6 GB RAM und ausreichend freier Speicher. Keine medizinischen Diagnosen oder automatisch geänderten Trainingspläne.")
                 }
             }
         }
+        state.message?.let { Hint(it) }
+        if (!state.busy) TextButton(onClick = { scope.launch { technicalStatus = device.technicalStatus() } }) {
+            Text(if (technicalStatus == null) "Technischen Status anzeigen" else "Technischen Status aktualisieren")
+        }
+        technicalStatus?.let { Hint(it); Hint("Nur lokal sichtbar. Keine Fragen, Trainingsdaten oder Protokollinhalte werden übertragen.") }
     }
 }

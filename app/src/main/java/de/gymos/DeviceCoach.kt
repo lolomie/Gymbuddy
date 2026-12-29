@@ -94,29 +94,20 @@ internal class DeviceCoach private constructor(private val context: Context) {
         runtime && supported() && modelInstalled && startup.enabled, message = startup.failure?.message))
     val state = _state.asStateFlow()
 
-    private fun supported(): Boolean {
-        if (!runtime || activity == null || activity.isLowRamDevice || !Process.is64Bit() ||
-            !Build.SUPPORTED_64_BIT_ABIS.contains("arm64-v8a")) return false
-        val info = ActivityManager.MemoryInfo()
-        activity.getMemoryInfo(info)
-        return DeviceCoachTiers.support(
-            DeviceCoachTier.STANDARD, runtime, true, activity.isLowRamDevice, info.totalMem,
-        )
+    private fun resourceSnapshot(): ResourceSnapshot {
+        val manager = activity
+        val memory = runCatching { ActivityManager.MemoryInfo().also { manager?.getMemoryInfo(it) ?: error("manager unavailable") } }.getOrNull()
+        val lowRam = runCatching { manager?.isLowRamDevice }.getOrNull()
+        val thermalApi = Build.VERSION.SDK_INT >= 29
+        val thermal = if (thermalApi) runCatching {
+            context.getSystemService(PowerManager::class.java)?.currentThermalStatus
+        }.getOrNull() else null
+        return ResourceSnapshot(runtime, Process.is64Bit() && Build.SUPPORTED_64_BIT_ABIS.contains("arm64-v8a"),
+            lowRam, memory?.totalMem, memory?.availMem, memory?.threshold, memory?.lowMemory, thermal, thermalApi)
     }
-
-    private fun enoughResources(): Boolean {
-        val manager = activity ?: return false
-        val info = ActivityManager.MemoryInfo()
-        manager.getMemoryInfo(info)
-        val thermalSevere = Build.VERSION.SDK_INT >= 29 &&
-            runCatching {
-                val power = context.getSystemService(PowerManager::class.java) ?: return false
-                power.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE
-            }.getOrDefault(true)
-        return DeviceCoachTiers.canGenerate(
-            DeviceCoachTier.STANDARD, _state.value.enabled, supported(), modelInstalled,
-            info.lowMemory, info.availMem, thermalSevere,
-        )
+    private fun supported(): Boolean {
+        val s = resourceSnapshot()
+        return DeviceCoachTiers.support(DeviceCoachTier.STANDARD, s.runtime, s.arm64, s.lowRamDevice != false, s.totalBytes ?: 0L)
     }
 
     fun setEnabled(enabled: Boolean) {
@@ -215,16 +206,16 @@ internal class DeviceCoach private constructor(private val context: Context) {
         if (!_state.value.enabled || !runtime || prompt.isBlank() || prompt.length > DeviceCoachArtifact.MAX_PROMPT_CHARS || !lock.tryLock()) return null
         var pendingWritten = false
         var failure: DeviceCoachFailure? = null
+        var phase = DeviceAttemptPhase.APP_PREFLIGHT
+        var attempted = false
         try {
             if (SystemClock.elapsedRealtime() < cooldownUntil) {
                 _state.value = _state.value.copy(message = "Die vorige Geräte-KI wird noch beendet. Versuche es in einigen Sekunden erneut.")
                 return null
             }
-            if (!supported() || !modelInstalled || !enoughResources()) {
-                _state.value = _state.value.copy(message = DeviceCoachFailure.RESOURCES.message)
-                return null
-            }
-            if (!_state.value.enabled) return null
+            attempted = true
+            failure = standardBlock(resourceSnapshot(), modelInstalled, _state.value.enabled)
+            if (failure != null) return null
             // Commit before IPC. A crash or full process kill leaves a persistent, content-free marker.
             _state.value = _state.value.copy(generating = true, message = null)
             pendingWritten = true // The write may survive cancellation during the dispatcher handoff.
@@ -236,14 +227,17 @@ internal class DeviceCoach private constructor(private val context: Context) {
             if (!committed) { failure = DeviceCoachFailure.STORAGE; return null }
             currentCoroutineContext().ensureActive()
             // Recheck the permission and resources after async disk work, immediately before spawn.
-            if (!_state.value.enabled) { failure = DeviceCoachFailure.CANCELLED; return null }
-            if (!enoughResources()) { failure = DeviceCoachFailure.RESOURCES; return null }
+            phase = DeviceAttemptPhase.BEFORE_IPC
+            failure = standardBlock(resourceSnapshot(), modelInstalled, _state.value.enabled)
+            if (failure != null) return null
+            phase = DeviceAttemptPhase.WORKER_RESULT
             val response = withTimeoutOrNull(45_000L) { request(prompt) }
                 ?: DeviceRequestResult(failure = DeviceCoachFailure.TIMEOUT)
             failure = response.failure
             if (failure != null) return null
             val result = accept(response.answer)
-            if (result == null) _state.value = _state.value.copy(message = "Keine passende Modellantwort. Der Offline-Coach bleibt verfügbar.")
+            if (result == null) failure = DeviceCoachFailure.REJECTED
+            else phase = DeviceAttemptPhase.SUCCESS
             return result
         } catch (e: CancellationException) {
             // Normal cancellation is not a crash, but allow native teardown time before another request.
@@ -268,6 +262,14 @@ internal class DeviceCoach private constructor(private val context: Context) {
                         } catch (_: Exception) { false }
                     }
                     if (!saved) { disable = true; failure = DeviceCoachFailure.STORAGE }
+                }
+                if (attempted) {
+                    // Separate bounded latest-attempt status from the old process recovery journal.
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        runCatching { prefs.edit().putString("lastAttemptOutcome", failure?.name ?: "ANSWER")
+                            .putString("lastAttemptPhase", phase.name)
+                            .putLong("lastAttemptAtMs", System.currentTimeMillis()).commit() }
+                    }
                 }
                 if (disable) _state.value = _state.value.copy(enabled = false, message = failure?.message)
                 else if (failure != null) _state.value = _state.value.copy(message = failure?.message)
@@ -344,7 +346,19 @@ internal class DeviceCoach private constructor(private val context: Context) {
     /** On demand only, from Android's own exit metadata. Never read traces or upload diagnostics. */
     suspend fun technicalStatus(): String = withContext(Dispatchers.IO) {
         val last = try { prefs.getString("lastFailure", null)?.let { DeviceCoachFailure.valueOf(it) } } catch (_: Exception) { null }
-        val fallback = last?.let { "Letzter Modellstatus: ${it.name}. " } ?: "Kein lokaler Fehlerstatus gespeichert. "
+        val snapshot = resourceSnapshot()
+        val current = standardBlock(snapshot, modelInstalled, _state.value.enabled)
+        val attempt = runCatching {
+            val value = prefs.getString("lastAttemptOutcome", null)
+            val typed = value?.takeIf { it == "ANSWER" || DeviceCoachFailure.entries.any { f -> f.name == it } }
+            val phase = prefs.getString("lastAttemptPhase", null)?.takeIf { v -> DeviceAttemptPhase.entries.any { it.name == v } }
+            val whenMs = prefs.getLong("lastAttemptAtMs", 0L)
+            if (typed == null || phase == null || whenMs <= 0L) null
+            else "$typed · $phase · vor ${((System.currentTimeMillis()-whenMs)/60_000L).coerceAtLeast(0L)} Min."
+        }.getOrNull()
+        val fallback = "${snapshot.technicalText()}\nAktuelle Vorprüfung: ${current?.name ?: "BEREIT"}." +
+            "\nLetzter Anfrageversuch: ${attempt ?: "noch nicht erfasst"}." +
+            "\nSicherheits-/Prozessverlauf: ${last?.name ?: "kein gespeicherter Status"}. "
         if (Build.VERSION.SDK_INT < 30) return@withContext fallback + "Android stellt keine Prozessdiagnose bereit."
         try {
             val recent = activity?.getHistoricalProcessExitReasons(context.packageName,0,8).orEmpty().filter {

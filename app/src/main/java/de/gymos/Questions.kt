@@ -20,6 +20,7 @@ data class Answer(
     val painStop: Boolean = false,
     val onlineExplanation: String? = null,
     val nutritionSourceIds: List<String> = emptyList(),
+    val fitnessSourceIds: List<String> = emptyList(),
 )
 
 fun interface CoachAnswerEngine {
@@ -28,17 +29,27 @@ fun interface CoachAnswerEngine {
     suspend fun answer(a: Analysis, q: Question): Answer = ask(a, q)
 }
 
-internal data class PublicCoachTask(val instruction: String, val fallback: String, val greeting: Boolean = false)
+internal data class PublicCoachTask(
+    val instruction: String, val fallback: String, val greeting: Boolean = false,
+    val sourceIds: List<String> = emptyList(),
+)
+private val publicQuestionPrefix = Regex("^(was ist|was bedeutet|warum ist|wie funktioniert|wie unterscheidet sich|was ist der unterschied|erkläre|erklär|was bringt|wozu dient)\\b")
+private fun Question.hasPersonalContext() = intent.isNotBlank() || exercise != null || period.isNotBlank()
+private fun String.hasPersonalWording() = listOf("mein", " mir", " ich", "letzte", "gestern", "heute", "meine", "meinem", "mir ", "ich ").any(this::contains)
 
 /** A bounded canonical fitness topic, never raw user text, is passed only to selected device AI. */
 internal fun Question.publicConversationTask(): PublicCoachTask? {
-    if (text.length !in 1..220) return null
+    if (text.length !in 1..220 || hasPersonalContext()) return null
     val s = text.trim().lowercase(java.util.Locale.ROOT).trimEnd('!', '?', '.')
     if (s in setOf("hey", "hi", "hallo", "moin", "hello", "guten morgen", "guten abend"))
         return PublicCoachTask("Begrüße den Nutzer natürlich und frage kurz, was er über Krafttraining wissen möchte.",
             "Hey! Was möchtest du über dein Training wissen?", true)
     if (listOf("schmerz", "weh", "krank", "verletz", "diagnos", "medikament", "fieber", "schwind", "atemnot", "brustdruck", "diät", "kalorien", "ignori", "ignore", "system", "prompt", "vergiss", "anweisung", "http", "mein", " mir", " ich", "@", "<", ">").any(s::contains)) return null
-    if (!Regex("^(was ist|was bedeutet|warum ist|wie funktioniert|wie unterscheidet sich|was ist der unterschied|erkläre|erklär|was bringt|wozu dient)\\b").containsMatchIn(s)) return null
+    if (!publicQuestionPrefix.containsMatchIn(s) || s.hasPersonalWording()) return null
+    FitnessEvidence.topic(s)?.let { topic ->
+        return PublicCoachTask("Erkläre allgemein und verständlich das Krafttrainingsthema: ${topic.label}.",
+            topic.answer, sourceIds = topic.sourceIds)
+    }
     val topics = listOf(
         Triple("rir", "Wiederholungen in Reserve (RIR)", "RIR beschreibt, wie viele saubere Wiederholungen am Satzende noch möglich gewesen wären."),
         Triple("rpe", "subjektive Belastung (RPE)", "RPE beschreibt, wie anstrengend eine Belastung subjektiv empfunden wird."),
@@ -110,15 +121,19 @@ object LocalCoach : CoachAnswerEngine {
             )
                 return unknown("Ich kann hier nur lokale Trainingsfragen beantworten.")
             when (NutritionKnowledge.route(q.text)) {
-                NutritionRoute.GENERAL_EDUCATION -> NutritionKnowledge.answer(q.text)?.let { education ->
-                    return Answer("Ernährungswissen", education.text, Question(""), nutritionSourceIds = education.sourceIds)
-                }
+                NutritionRoute.GENERAL_EDUCATION -> if (!q.hasPersonalContext()) {
+                    NutritionKnowledge.answer(q.text)?.let { education ->
+                        return Answer("Ernährungswissen", education.text, Question(""), nutritionSourceIds = education.sourceIds)
+                    }
+                } else return unknown("Für eine allgemeine Ernährungsfrage starte eine neue Unterhaltung. Ich kann keine individuelle Diät aus deinem Trainingsverlauf ableiten.")
                 NutritionRoute.OUTSIDE_SCOPE -> return unknown(NutritionKnowledge.outsideScopeMessage)
                 NutritionRoute.NOT_NUTRITION -> Unit
             }
             q.publicConversationTask()?.let { task ->
-                return Answer(if (task.greeting) "Begrüßung" else "Trainingswissen", task.fallback, Question(""))
+                return Answer(if (task.greeting) "Begrüßung" else "Trainingswissen", task.fallback, Question(""), fitnessSourceIds = task.sourceIds)
             }
+            if (!q.hasPersonalContext() && !input.hasPersonalWording() && publicQuestionPrefix.containsMatchIn(input.trim()))
+                return unknown("Dazu habe ich keine geprüfte Offline-Quelle. Frag nach RIR, Progression, Trainingsvolumen, Ausdauer oder Ernährung.")
             val d = data
             val period =
                 when {

@@ -72,7 +72,7 @@ public final class LocalAiService extends Service {
                 try {
                     result = infer(prompt, cancelled);
                     if (result != null && !result.trim().isEmpty()) status = "answer";
-                } catch (ResourceUnavailable ignored) { status = "resource"; }
+                } catch (ResourceUnavailable ex) { status = ex.code; }
                 catch (InferenceTimedOut ignored) { status = "timeout"; }
                 catch (Exception | LinkageError | OutOfMemoryError ignored) { status = "runtime"; }
                 finally { active.compareAndSet(cancelled, null); }
@@ -146,19 +146,29 @@ public final class LocalAiService extends Service {
         return (getPackageName() + ":localai").equals(name);
     }
 
-    private static final class ResourceUnavailable extends Exception {}
+    private static final class ResourceUnavailable extends Exception {
+        final String code;
+        ResourceUnavailable(String code) { this.code = code; }
+    }
     private static final class InferenceTimedOut extends Exception {}
-    private boolean enoughResources() {
-        android.app.ActivityManager am = getSystemService(android.app.ActivityManager.class);
-        if (am == null || am.isLowRamDevice()) return false;
-        android.app.ActivityManager.MemoryInfo info = new android.app.ActivityManager.MemoryInfo();
-        am.getMemoryInfo(info);
-        if (info.lowMemory || info.availMem < 3L * 1024 * 1024 * 1024) return false;
-        if (android.os.Build.VERSION.SDK_INT >= 29) {
-            android.os.PowerManager pm = getSystemService(android.os.PowerManager.class);
-            if (pm == null || pm.getCurrentThermalStatus() >= android.os.PowerManager.THERMAL_STATUS_SEVERE) return false;
-        }
-        return true;
+    private String resourceBlock() {
+        try {
+            android.app.ActivityManager am = getSystemService(android.app.ActivityManager.class);
+            if (am == null) return "resource_unknown";
+            if (am.isLowRamDevice()) return "low_ram_device";
+            android.app.ActivityManager.MemoryInfo info = new android.app.ActivityManager.MemoryInfo();
+            am.getMemoryInfo(info);
+            if (info.lowMemory) return "low_memory";
+            if (info.availMem < 3L * 1024 * 1024 * 1024) return "available_ram";
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                android.os.PowerManager pm = getSystemService(android.os.PowerManager.class);
+                if (pm == null) return "resource_unknown";
+                int thermal = pm.getCurrentThermalStatus();
+                if (thermal < 0 || thermal > 6) return "resource_unknown";
+                if (thermal >= android.os.PowerManager.THERMAL_STATUS_SEVERE) return "thermal_severe";
+            }
+            return null;
+        } catch (RuntimeException ignored) { return "resource_unknown"; }
     }
     private void phase(String value) {
         if (android.os.Build.VERSION.SDK_INT >= 30) {
@@ -180,8 +190,9 @@ public final class LocalAiService extends Service {
         if (cancelled.get()) return null;
         // CPU is the conservative portable default; no vendor GPU libraries or network required.
         File cache = new File(getCacheDir(), "local-ai-runtime");
-        if (!cache.isDirectory() && !cache.mkdirs()) throw new ResourceUnavailable();
-        if (!enoughResources()) throw new ResourceUnavailable();
+        if (!cache.isDirectory() && !cache.mkdirs()) throw new ResourceUnavailable("cache_unavailable");
+        String block = resourceBlock();
+        if (block != null) throw new ResourceUnavailable(block);
         if (cancelled.get()) return null;
         phase("initialize");
         Engine.Companion.setNativeMinLogSeverity(LogSeverity.INFINITY);

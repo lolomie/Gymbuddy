@@ -259,20 +259,23 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
                 }
             }
             answer?.let { ans ->
-                val conversational = ans.kind in setOf("Begrüßung", "Trainingswissen")
+                val greeting = ans.kind == "Begrüßung"
+                val publicSources = CoachEvidenceRegistry.sourcesFor(ans)
+                val sourced = publicSources.isNotEmpty()
                 val generated = ans.onlineExplanation?.takeIf { run?.choice == selected && !cancelExplanation }
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     val sourceText = when {
-                        generated != null && conversational -> "Generierte Antwort · auf deinem Gerät"
+                        generated != null && greeting -> "Generierte Antwort · auf deinem Gerät"
                         ans.painStop -> "Sicherheitshinweis · lokal"
-                        ans.nutritionSourceIds.isNotEmpty() -> "Ernährungswissen · geprüfte Quellen"
+                        sourced -> "Geprüftes Offline-Wissen"
+                        ans.kind == "Trainingswissen" -> "Allgemeiner Offline-Hinweis · ohne Einzelquelle"
                         ans.evidence.isNotEmpty() -> "Deine Trainingsdaten · geprüft"
                         else -> "Offline-Coach"
                     }
                     Text(sourceText, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(if (conversational && generated != null) generated else ans.text, style = MaterialTheme.typography.bodyLarge, lineHeight = 26.sp)
-                    if (!conversational && generated != null) {
-                        Text(if (run?.choice?.source == CoachSource.DEVICE) "KI-Einordnung · lokal" else "KI-Einordnung · Cloud", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (greeting && generated != null) generated else ans.text, style = MaterialTheme.typography.bodyLarge, lineHeight = 26.sp)
+                    if (!greeting && generated != null) {
+                        Text(if (sourced) "KI-Einordnung · nicht einzeln quellengeprüft" else if (run?.choice?.source == CoachSource.DEVICE) "KI-Einordnung · lokal" else "KI-Einordnung · Cloud", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(generated, style = MaterialTheme.typography.bodyLarge, lineHeight = 25.sp)
                     }
                 }
@@ -296,8 +299,8 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
                 ans.options.forEach { e -> Route(e.label) { submit(q.copy(exercise = e.id)) } }
                 if (ans.evidence.isNotEmpty())
                     TextButton({ dialog = "Belege" }) { Text("Grundlage ansehen · ${ans.evidence.size}") }
-                if (ans.nutritionSourceIds.isNotEmpty()) {
-                    TextButton({ dialog = "Ernährungsquellen" }) { Text("Quellen ansehen · ${ans.nutritionSourceIds.size}") }
+                if (sourced) {
+                    TextButton({ dialog = "Wissensquellen Antwort" }) { Text("Quellen ansehen · ${publicSources.size}") }
                 }
                 if (ans.destination.isNotBlank())
                     Action(ans.destination) {
@@ -318,6 +321,7 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
                     }
             } ?: LinearProgressIndicator()
         }
+        TextButton({ dialog = "Wissensquellen Alle" }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Wissensquellen") }
     }, composer = {
         OutlinedTextField(
             text,
@@ -354,11 +358,11 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
         CloudConversationSheet(vm, a, initial = text, captured = captured) { conversationChoice = null }
     }
     when (dialog) {
-        "Ernährungsquellen" -> Sheet("Ernährungsquellen", { dialog = "" }) {
-            Hint("Allgemeine, redaktionell geprüfte Informationen. Links öffnen sich nur auf Wunsch im Browser.")
-            answer?.nutritionSourceIds?.mapNotNull { NutritionKnowledge.sources[it] }?.forEach { source ->
-                TextButton({ runCatching { uriHandler.openUri(source.url) } }) { Text("${source.publisher} · ${source.title}") }
-            }
+        "Wissensquellen Antwort" -> Sheet("Quellen zu dieser Antwort", { dialog = "" }) {
+            CoachEvidenceList(answer?.let { CoachEvidenceRegistry.sourcesFor(it).map { source -> source.id } }.orEmpty(), uriHandler::openUri)
+        }
+        "Wissensquellen Alle" -> Sheet("Wissensquellen", { dialog = "" }) {
+            CoachEvidenceList(CoachEvidenceRegistry.all.keys.toList(), uriHandler::openUri)
         }
         "Belege" ->
             Sheet("Grundlage", { dialog = "" }) {
