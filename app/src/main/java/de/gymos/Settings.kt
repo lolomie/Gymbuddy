@@ -103,7 +103,7 @@ fun Settings(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit, close: 
     }
     val scope = rememberCoroutineScope()
     @Composable
-    fun exportCsv(weightOnly: Boolean = false) {
+    fun exportCsv(weightOnly: Boolean = false, cardioOnly: Boolean = false) {
         val launcher =
             rememberLauncherForActivityResult(CreateDocument("text/csv")) { uri ->
                 if (uri != null)
@@ -117,7 +117,7 @@ fun Settings(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit, close: 
                                         .bufferedWriter()
                                         .use {
                                             it.write(
-                                                if (weightOnly) data.weightCsv() else data.csv()
+                                                when { cardioOnly -> data.cardioCsv(); weightOnly -> data.weightCsv(); else -> data.csv() }
                                             )
                                         }
                                 }
@@ -127,8 +127,8 @@ fun Settings(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit, close: 
                             }
                     }
             }
-        Route(if (weightOnly) "Gewicht als CSV" else "Training als CSV") {
-            launcher.launch(if (weightOnly) "gym-os-gewicht.csv" else "gym-os.csv")
+        Route(when { cardioOnly -> "Cardio als CSV"; weightOnly -> "Gewicht als CSV"; else -> "Training als CSV" }) {
+            launcher.launch(when { cardioOnly -> "gym-os-cardio.csv"; weightOnly -> "gym-os-gewicht.csv"; else -> "gym-os.csv" })
         }
     }
     val open =
@@ -343,6 +343,7 @@ fun Settings(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit, close: 
                             )
                             exportCsv()
                             if (data.weights.isNotEmpty()) exportCsv(weightOnly = true)
+                            if (data.cardio.isNotEmpty()) exportCsv(cardioOnly = true)
                             if (android.os.Build.VERSION.SDK_INT >= 29) {
                                 Route(
                                     "JSON in Downloads speichern",
@@ -362,7 +363,7 @@ fun Settings(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit, close: 
                         Column {
                             Confirm(
                                 "Alle Daten löschen",
-                                "Alle Trainings, Ziele, Messwerte, Notizen und Einstellungen endgültig löschen?",
+                                "Alle Kraft- und Cardio-Einheiten, Ziele, Messwerte, Notizen und Einstellungen endgültig löschen?",
                             ) {
                                 vm.runAction(close) {
                                     vm.resetAllCoachData()
@@ -378,7 +379,7 @@ fun Settings(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit, close: 
     restoreData?.let { backup ->
         Drawer("Backup wiederherstellen?", { restoreData = null }) {
             Text(
-                "Das Backup enthält ${backup.history.size} Trainings. Alle aktuellen Daten werden ersetzt."
+                "Das Backup enthält ${backup.history.size} Krafttrainings und ${backup.cardio.size} Cardio-Einheiten. Alle aktuellen Daten werden ersetzt." + if (data.cardio.isNotEmpty() && backup.cardio.isEmpty()) " Dieses Backup enthält kein Cardio; deine aktuellen Cardio-Einträge werden beim Ersetzen gelöscht." else ""
             )
             Text(
                 "Diese Aktion lässt sich nicht rückgängig machen.",

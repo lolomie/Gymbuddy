@@ -233,6 +233,9 @@ data class Snapshot(
     @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val planUndo: List<WorkoutPlanExercise> = emptyList(),
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val cardio: List<CardioSession> = emptyList(),
 ) {
     val live
         get() = sessions.singleOrNull { it.end == null }

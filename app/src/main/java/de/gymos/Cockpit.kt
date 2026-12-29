@@ -249,7 +249,7 @@ fun Overview(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit, open: (String
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (empty) {
-                        Heading("Dein erster Schritt.", 24)
+                        Heading(if (data.cardio.isEmpty()) "Dein erster Schritt." else "Dein erster Schritt im Krafttraining.", 24)
                         Hint("Erstelle einen Plan oder starte direkt frei.")
                     } else {
                         Label(when { live != null -> "Training läuft"; done != null -> "Abgeschlossen"; else -> "Nächste Einheit" })
@@ -272,6 +272,7 @@ fun Overview(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit, open: (String
             if (empty) TextButton({ vm.runAction({ go(1) }) { start() } }, Modifier.fillMaxWidth()) { Text("Freies Training starten") }
         }
     }
+    CardioQuickEntry(stats, vm)
     if (!empty) {
         Panel(Modifier.clickable { vm.destination.value = "gymos.calendar" }) { WeekStrip(stats) }
     }

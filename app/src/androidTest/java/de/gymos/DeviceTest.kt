@@ -28,7 +28,7 @@ class DatabaseTest {
 
     private fun open() =
         Room.databaseBuilder(context, GymDatabase::class.java, name)
-            .addMigrations(migration12, migration23, migration34, migration45)
+            .addMigrations(migration12, migration23, migration34, migration45, migration56)
             .build()
 
     @After
@@ -51,6 +51,30 @@ class DatabaseTest {
         } finally {
             resolver.delete(file.uri, null, null)
         }
+    }
+
+    @Test
+    fun cardioPersistsAndRestoresWithoutChangingStrength() = runBlocking {
+        val db = open()
+        try {
+            val store = Store(db, context)
+            val d = java.time.LocalDate.now(store.clock).minusDays(2)
+            val row = CardioSession(d.toEpochDay(), "walk", 19, 1100, 3, "Synthetic", id = "qa-cardio")
+            val before = db.dao().read()
+            store.saveCardio(row)
+            assertEquals(listOf(row), db.dao().read().cardio)
+            store.saveCardio(row.copy(minutes = 21, distanceMeters = null))
+            val backup = db.dao().read()
+            assertEquals(21, backup.cardio.single().minutes)
+            assertNull(backup.cardio.single().distanceMeters)
+            assertEquals(before.sets, backup.sets); assertEquals(before.sessions, backup.sessions)
+            val restored = decodeBackup(backup.backup())
+            db.dao().restore(restored)
+            assertEquals(backup.cardio, db.dao().read().cardio)
+            store.deleteCardio(row.id)
+            assertTrue(db.dao().read().cardio.isEmpty())
+            assertEquals(before.sets, db.dao().read().sets)
+        } finally { db.close() }
     }
 
     @Test

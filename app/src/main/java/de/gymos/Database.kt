@@ -29,8 +29,9 @@ import kotlinx.serialization.json.*
             Schedule::class,
             Decision::class,
             PlanUndo::class,
+            CardioSession::class,
         ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class GymDatabase : RoomDatabase() {
@@ -56,6 +57,7 @@ abstract class GymDatabase : RoomDatabase() {
                 "Schedule",
                 "Decision",
                 "PlanUndo",
+                "CardioSession",
             )
             .map { dao().read() }
 }
@@ -128,8 +130,20 @@ val migration45 = object : Migration(4, 5) {
     }
 }
 
+val migration56 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE CardioSession (`day` INTEGER NOT NULL, `modality` TEXT NOT NULL, `minutes` INTEGER NOT NULL, `distanceMeters` INTEGER, `intensity` INTEGER, `note` TEXT NOT NULL, `id` TEXT NOT NULL, PRIMARY KEY(`id`))")
+    }
+}
+
 @Dao
 abstract class GymDao {
+    @Query("SELECT * FROM CardioSession ORDER BY day DESC, id ASC") abstract suspend fun cardio(): List<CardioSession>
+    @Upsert abstract suspend fun save(row: CardioSession)
+    @Insert abstract suspend fun insertCardio(rows: List<CardioSession>)
+    @Query("DELETE FROM CardioSession WHERE id=:id") abstract suspend fun deleteCardio(id: String)
+    @Query("DELETE FROM CardioSession") abstract suspend fun clearCardio()
+
     @Query("SELECT * FROM WorkoutSession WHERE active=1 LIMIT 1") abstract suspend fun liveSession(): WorkoutSession?
     @Query("SELECT * FROM Profile") abstract suspend fun profiles(): List<Profile>
 
@@ -304,6 +318,7 @@ abstract class GymDao {
             schedule = schedule(),
             decisions = decisions(),
             planUndo = planUndo()?.let { backupFormat.decodeFromString<List<WorkoutPlanExercise>>(it.targets) }.orEmpty(),
+            cardio = cardio(),
         )
 
     @Transaction
@@ -322,7 +337,9 @@ abstract class GymDao {
         clearSchedule()
         clearDecision()
         clearPlanUndo()
+        clearCardio()
 
+        insertCardio(data.cardio)
         insertProfile(data.profiles)
         insertPhase(data.phases)
         insertWeekGoal(data.weeks)

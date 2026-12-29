@@ -77,7 +77,7 @@ constructor(
                                 original.exercises.isEmpty() &&
                                     original.plans.isEmpty() &&
                                     original.sessions.isEmpty() &&
-                                    original.goals.isEmpty()
+                                    original.goals.isEmpty() && original.cardio.isEmpty()
                             )
                                 "new"
                             else "later",
@@ -98,6 +98,16 @@ constructor(
                 updated
             }
         )
+    }
+
+    suspend fun saveCardio(session: CardioSession) = db.withTransaction {
+        require(session.valid(LocalDate.now(clock)))
+        dao.save(session)
+    }
+
+    suspend fun deleteCardio(id: String) = db.withTransaction {
+        require(id.isNotBlank())
+        dao.deleteCardio(id)
     }
 
     suspend fun plan(
@@ -386,7 +396,7 @@ constructor(
                 ?: Profile(
                     firstDay = today,
                     setup =
-                        if (data.sessions.isEmpty() && data.plans.isEmpty() && data.goals.isEmpty())
+                        if (data.sessions.isEmpty() && data.plans.isEmpty() && data.goals.isEmpty() && data.cardio.isEmpty())
                             "new"
                         else "later",
                 )
@@ -413,6 +423,7 @@ fun Snapshot.validate(today: LocalDate = LocalDate.now()) {
     val now = today.toEpochDay()
     require(days.all { it.minute == null || it.minute in 0..1439 })
     require(sessions.all { it.pause >= 0 })
+    require(cardio.size <= 100_000 && cardio.distinctBy { it.id }.size == cardio.size && cardio.all { it.valid(today) })
     require(planUndo.distinctBy { it.id }.size == planUndo.size)
     require(planUndo.all { it.goal.valid() && it.goal.count >= 3 })
     val settings42 = options
@@ -602,6 +613,7 @@ fun decodeBackup(text: String): Snapshot {
     val newFields = listOf("profiles", "phases", "weights", "weeks", "schedule", "decisions")
     val version = tree["version"].toString().toInt()
     require(version in 2..4)
+    require(version == 4 || "cardio" !in tree)
     if (version >= 3) require(tree.keys.containsAll(newFields))
     else require(newFields.none { it in tree })
     val decoded = backupFormat.decodeFromJsonElement(Snapshot.serializer(), tree)
@@ -626,6 +638,7 @@ fun decodeBackup(text: String): Snapshot {
                                 JsonObject(added.associateWith { JsonNull } + row.jsonObject)
                             }
                         ) == encoded[k]
+                    else if (k == "cardio" && v == JsonArray(emptyList())) true
                     else encoded[k] == v
                 }
         }

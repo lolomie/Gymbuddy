@@ -76,6 +76,7 @@ fun Plans(stats: Analysis, vm: GymViewModel) {
         Hint("Starte frei oder wähle einen Trainingsplan.")
         Primary("Freies Training starten") { vm.runAction { start() } }
     }
+    CardioQuickEntry(stats, vm)
     val otherDays = data.activeDays.sortedBy { it.weekday }.filter { it != nextDay }
     if (otherDays.isNotEmpty()) {
         TrainingDisclosure("Weitere Trainings", "${otherDays.size} Trainingstage", moreDays) { moreDays = it }

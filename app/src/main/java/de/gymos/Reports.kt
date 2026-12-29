@@ -185,7 +185,8 @@ fun Progress(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit) {
             Route("Muskelgruppen", "Diese Woche · bestätigt und geplant") {
                 panel = "Muskelgruppen"
             }
-        Route("Verlauf", "Alle abgeschlossenen Einheiten") { go(3) }
+        CardioHistoryEntry(stats, vm)
+        Route("Verlauf", "Alle abgeschlossenen Krafteinheiten") { go(3) }
         if (d.profile?.showWeight == true)
             Route("Gewicht erfassen") { vm.destination.value = "gymos.weight" }
     }
@@ -393,9 +394,10 @@ fun History(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit, open: (String)
             filter.isEmpty() || data.movesOf(s.id).any { it.exercise == filter && !it.skipped }
         }
 
+    CardioHistoryEntry(stats, vm)
     if (data.history.isEmpty()) {
         WeekStrip(stats)
-        Heading("Hier beginnt dein Verlauf.")
+        Heading(if (data.cardio.isEmpty()) "Hier beginnt dein Verlauf." else "Hier beginnt dein Kraftverlauf.")
         Hint("Nach dem Abschluss findest du hier Gewichte, Sätze und Notizen.")
         Primary(if (data.live == null) "Training starten" else "Training fortsetzen") {
             if (data.live != null) go(1)

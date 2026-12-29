@@ -1,0 +1,38 @@
+name: GYM.OS v17 generate Room schema only
+on:
+  push:
+    branches: [v17-cardio-schema-20261229]
+permissions:
+  contents: read
+jobs:
+  schema:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4.0.4
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: 'false'
+      - name: Generate actual Room v6 schema and compile offline app/tests
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon :app:compileDebugKotlin :app:compileDebugAndroidTestKotlin
+          schema=app/schemas/de.gymos.GymDatabase/6.json
+          test -s "$schema"
+          git diff --exit-code -- app/schemas/de.gymos.GymDatabase/2.json app/schemas/de.gymos.GymDatabase/3.json app/schemas/de.gymos.GymDatabase/4.json app/schemas/de.gymos.GymDatabase/5.json
+          python3 tools/check_migrations.py
+          sha256sum "$schema"
+      - name: Store only generated public source schema, no APK or user data
+        uses: actions/upload-artifact@v4
+        with:
+          name: gymos-room-v6-schema
+          path: app/schemas/de.gymos.GymDatabase/6.json
+          if-no-files-found: error
+          retention-days: 1

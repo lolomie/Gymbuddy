@@ -157,6 +157,7 @@ fun Workout(
         }
         when (menu) {
             "Zeit" -> Preparation(stats, null, vm) { menu = "" }
+            "Cardio" -> CardioEditor(stats, vm, close = { menu = "" })
             "Profil" -> active?.let { Equipment(data, it, vm) { menu = "" } }
             "Wechsel" ->
                 Drawer("Übung auswählen", { menu = "" }) {
@@ -187,6 +188,7 @@ fun Workout(
                                 }
                             }
                     }
+                    Route("Cardio erfassen") { menu = "Cardio" }
                     Field("Trainingsnotiz", note) {
                         note = it
                         vm.runAction { notes(session.id, note) }
