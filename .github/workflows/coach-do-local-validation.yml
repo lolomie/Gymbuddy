@@ -81,9 +81,10 @@ jobs:
           assert.notEqual(fs.readlinkSync("/proc/self/ns/net"),process.argv[2]);
           const DAY=86400000;
           assert.ok(Date.now()%DAY<DAY-180000,"too near UTC reset for fixed-day suite");
+          const modulesRoot=path.resolve("source/coach-public-prototype");
           const opts={
-            name:"coach-local-qa",scriptPath:path.resolve("source/coach-public-prototype/local-qa-worker.mjs"),modules:true,
-            modulesRules:[{type:"ESModule",include:["**/*.mjs"]}],
+            name:"coach-local-qa",modulesRoot,
+            modules:["local-qa-worker.mjs","worker.mjs","anonymous-ledger.mjs","turnstile.mjs","handler.mjs","native.mjs","ledger.mjs","catalog.mjs"].map(file=>({type:"ESModule",path:path.join(modulesRoot,file)})),
             compatibilityDate:"2026-12-17",host:"127.0.0.1",port:0,cf:false,
             durableObjects:{COACH_QUOTA:{className:"CoachQuota",useSQLite:true},ROLLBACK:{className:"RollbackProbe",useSQLite:true}},
             resourcePersistencePath:path.resolve("persist"),telemetry:{enabled:false},logRequests:false,
@@ -91,7 +92,20 @@ jobs:
           };
           const hash=n=>n.toString(16).padStart(64,"0");
           let mf;
-          async function start(){mf=new Miniflare(convertV4MiniflareOptions(opts));await mf.ready;}
+          async function start(){
+            const converted=convertV4MiniflareOptions(opts);
+            assert.equal(converted.workers.length,1);
+            const [w]=converted.workers;
+            assert.equal(w.config.manifest.mainModule,"local-qa-worker.mjs");
+            assert.equal(w.config.manifest.modulesRoot,modulesRoot);
+            assert.deepEqual(Object.keys(w.config.manifest.modules),opts.modules.map(m=>path.basename(m.path)));
+            assert.equal(w.config.exports.CoachQuota.storage,"sqlite");
+            assert.equal(w.config.exports.RollbackProbe.storage,"sqlite");
+            assert.equal(converted.resourcePersistencePath,opts.resourcePersistencePath);
+            assert.equal(converted.enableDevRegistry,false);
+            console.log("PASS explicit v5 module graph, local SQLite exports, persistent root and disabled registry");
+            mf=new Miniflare(converted);await mf.ready;
+          }
           async function call(scope,method,...args){
             const r=await mf.dispatchFetch("http://localhost/__local_qa",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({scope,method,args})});
             assert.equal(r.status,200,"RPC "+method+" HTTP "+r.status+" "+(r.status!==200?await r.text():""));
