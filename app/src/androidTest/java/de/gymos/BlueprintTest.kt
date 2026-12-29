@@ -204,7 +204,7 @@ class BlueprintTest {
                         "29",
                         "30",
                         "46",
-                        "73" -> Sheet("Ergebnis", {}) { Workout(a, sessions.first(), vm, {}, {}) }
+                        "73" -> Sheet("Ergebnis", {}) { Workout(a, sessions.first(), vm, {}, completed = {}) }
                         "34" -> Roadmap(a, vm) {}
 
                         "43" -> MuscleMap(a) {}
