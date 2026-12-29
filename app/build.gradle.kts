@@ -66,7 +66,7 @@ android {
         buildConfigField("boolean", "LOCAL_AI_RUNTIME", withLocalAi.toString())
         minSdk = 26
         targetSdk = 35
-        versionCode = 14
+        versionCode = 15
         versionName = "5.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

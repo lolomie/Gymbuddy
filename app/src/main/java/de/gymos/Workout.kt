@@ -123,6 +123,9 @@ fun Workout(
     session: WorkoutSession,
     vm: GymViewModel,
     go: (Int) -> Unit,
+    backFromDetail: () -> Unit = { go(3) },
+    detailBackLabel: String = "Verlauf",
+    doneFromDetail: () -> Unit = { go(0) },
     completed: () -> Unit,
 ) {
     val data = stats.data
@@ -133,13 +136,12 @@ fun Workout(
     var note by rememberSaveable { mutableStateOf(session.note) }
     var showResult by rememberSaveable { mutableStateOf(!live) }
     var finishing by rememberSaveable(session.id) { mutableStateOf(false) }
-    if (!live)
-        TextButton({ go(3) }) {
-            Text(
-                if (showResult) "‹  Ergebnis"
-                else "‹  Training vom " + session.start.date(stats.zone).short()
-            )
+    if (!live) {
+        androidx.activity.compose.BackHandler(enabled = !showResult) { showResult = true }
+        TextButton({ if (showResult) backFromDetail() else showResult = true }) {
+            Text("‹  " + if (showResult) detailBackLabel else "Ergebnis")
         }
+    }
     val rows = moves.flatMap { data.setsOf(it.id) }
     val open = moves.filter { m -> !m.skipped && data.setsOf(m.id).any { !it.confirmed } }
     var chosen by rememberSaveable(session.id) { mutableStateOf<String?>(null) }
@@ -231,7 +233,7 @@ fun Workout(
                 Label("Bestleistungen")
                 Records(stats, records)
             }
-            Primary("Fertig") { go(0) }
+            Primary("Fertig", action = doneFromDetail)
             Action("Sätze ansehen und korrigieren") { showResult = false }
             return
         } else {
@@ -297,7 +299,23 @@ fun Workout(
                     }
                     val current = sets.indexOfFirst { !it.confirmed }
                     var editing by rememberSaveable { mutableStateOf<String?>(null) }
-                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    var showRows by rememberSaveable { mutableStateOf(!live) }
+                    if (live) {
+                        if (session.pause > 0L) Clock(session, vm, true) {}
+                        if (session.pause == 0L && current >= 0)
+                            key(sets[current].id) {
+                                SetEditor(current + 1, sets[current], move.goal.step, vm, true, data.options.haptic, false) {}
+                            }
+                        if (move !in open && open.isNotEmpty())
+                            Primary("Nächste Übung") { chosen = open.first().id }
+                    }
+                    if (live && sets.isNotEmpty()) {
+                        TrainingDisclosure("Satzübersicht", "${sets.count { it.confirmed }} von ${sets.size} bestätigt", showRows) { showRows = it }
+                        if (!showRows) sets.lastOrNull { it.confirmed }?.let { row ->
+                            TextButton({ editing = row.id }) { Text("Letzten Satz korrigieren") }
+                        }
+                    }
+                    if (!live || showRows) BoxWithConstraints(Modifier.fillMaxWidth()) {
                         val compact = compactWorkoutRows(maxWidth.value, LocalDensity.current.fontScale)
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             if (!compact) Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
@@ -313,36 +331,11 @@ fun Workout(
                         }
                     }
                     sets.firstOrNull { it.id == editing }?.let { row ->
-                        Drawer(
-                            if (row.confirmed) "Satz korrigieren" else "Satz anpassen",
-                            { editing = null },
-                        ) {
-                            SetEditor(sets.indexOf(row) + 1, row, move.goal.step, vm, live,
-                                data.options.haptic, true) { editing = null }
+                        Drawer(if (row.confirmed) "Satz korrigieren" else "Satz anpassen", { editing = null }) {
+                            SetEditor(sets.indexOf(row) + 1, row, move.goal.step, vm, live, data.options.haptic, true) { editing = null }
                         }
                     }
                     if (live) {
-                        if (session.pause > 0L) Clock(session, vm, true) {}
-                        if (session.pause > 0L && current >= 0)
-                            Primary("Weiter zum Satz") {
-                                vm.runAction {
-                                    syncRest(context, db, session.timer?.generation, "stop")
-                                }
-                            }
-                        if (session.pause == 0L && current >= 0)
-                            key(sets[current].id) {
-                                SetEditor(
-                                    current + 1,
-                                    sets[current],
-                                    move.goal.step,
-                                    vm,
-                                    live,
-                                    data.options.haptic,
-                                    false,
-                                ) {}
-                            }
-                        if (move !in open && open.isNotEmpty())
-                            Primary("Nächste Übung") { chosen = open.first().id }
                         Row(
                             Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -436,7 +429,7 @@ fun Workout(
                 vm.runAction({ go(1) }) { start(copy = session) }
             }
         Confirm("Training löschen", "Gesamtes Training endgültig löschen?") {
-            vm.runAction({ go(3) }) { removeSession(session) }
+            vm.runAction(backFromDetail) { removeSession(session) }
         }
     }
     if (add || replace != null) {
@@ -535,7 +528,7 @@ fun SetEditor(
         ) {
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton({ adjust(-1) }) { Text("−", fontSize = 24.sp) }
+                    IconButton({ adjust(-1) }, Modifier.semantics { contentDescription = "$label verringern" }) { Text("−", fontSize = 24.sp) }
                     androidx.compose.foundation.text.BasicTextField(
                         value,
                         { if (it.matches(Regex("[0-9]{0,4}([.,][0-9]{0,2})?"))) change(it) },

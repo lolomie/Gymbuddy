@@ -7,6 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.Role
@@ -383,11 +384,10 @@ fun Analytics(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit) {
 @Composable
 fun History(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit, open: (String) -> Unit) {
     val data = stats.data
-    var filter by remember { mutableStateOf("") }
-    var filtersOpen by remember { mutableStateOf(false) }
-    var calendar by remember { mutableStateOf(false) }
-    var month by remember { mutableStateOf(YearMonth.from(stats.today)) }
-    var date by remember { mutableStateOf<LocalDate?>(null) }
+    var filter by rememberSaveable { mutableStateOf("") }
+    var calendar by rememberSaveable { mutableStateOf(false) }
+    var month by rememberSaveable { mutableStateOf(YearMonth.from(stats.today)) }
+    var date by rememberSaveable { mutableStateOf<LocalDate?>(null) }
     val sessions =
         stats.history.filter { s ->
             filter.isEmpty() || data.movesOf(s.id).any { it.exercise == filter && !it.skipped }
@@ -413,17 +413,7 @@ fun History(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit, open: (String)
         calendar = it == "Kalender"
         date = null
     }
-    Panel {
-        Route(if (filtersOpen) "Filter schließen" else "Übung filtern", filter.takeIf { it.isNotBlank() }?.let { data.exercise(it).label } ?: "Alle Übungen") {
-            filtersOpen = !filtersOpen
-        }
-        if (filtersOpen) {
-            ExerciseChoice(data, listOf("") + stats.efforts.map { it.exercise }.distinct(), filter.takeIf { it.isNotEmpty() }) {
-                filter = it
-            }
-            if (filter.isNotEmpty()) Action("Übungsfilter entfernen") { filter = "" }
-        }
-    }
+    ExerciseChoice(data, listOf("") + stats.efforts.map { it.exercise }.distinct(), filter.takeIf { it.isNotEmpty() }) { filter = it }
     if (calendar)
         Panel {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -499,23 +489,26 @@ fun History(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit, open: (String)
             calendar = false
         }
     }
-    var count by remember(date, month, filter, calendar) { mutableIntStateOf(20) }
+    var count by rememberSaveable(date, month, filter, calendar) { mutableIntStateOf(20) }
     shown.take(count).groupBy { it.start.date(stats.zone) }.forEach { (day, rows) ->
         Heading(day.format(DateTimeFormatter.ofPattern("EEEE, d. MMMM yyyy", Locale.GERMAN)), 18)
         rows.forEach { session ->
             val work = stats.efforts.filter { it.session == session }
             val sets = work.sumOf { it.work.size }
             val volume = work.sumOf { it.volume }
-            val duration = (session.end!! - session.start).elapsed()
-            Panel(Modifier.clickable(role = Role.Button, onClickLabel = "Trainingsdetails öffnen") { open(session.id) }) {
-                Text(session.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                if (volume > 0) {
-                    Text(volume.fmt() + " kg", fontSize = 30.sp, lineHeight = 34.sp, color = Accent, fontWeight = FontWeight.Black)
-                    Hint("Trainingsvolumen")
-                } else Hint("Abgeschlossen · keine bestätigten Arbeitssätze")
-                Text("$sets Arbeitssätze · $duration min", style = MaterialTheme.typography.bodyMedium, color = Muted)
-                Text("Details ansehen", color = Accent, fontWeight = FontWeight.Bold)
+            val seconds = ((session.end!! - session.start) / 1000).coerceAtLeast(0)
+            val duration = if (seconds < 60) "$seconds Sek." else "${seconds / 60} Min." + if (seconds % 60 > 0) " ${seconds % 60} Sek." else ""
+            Row(Modifier.fillMaxWidth().clickable(role=Role.Button, onClickLabel="Trainingsdetails öffnen") { open(session.id) }
+                .heightIn(min=72.dp).padding(vertical=10.dp), verticalAlignment=Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                    Heading(session.name, 18)
+                    if (volume > 0) Text(volume.fmt() + " kg · Volumen", fontSize=20.sp, color=Accent, fontWeight=FontWeight.Bold)
+                    else Hint("Keine bestätigten Arbeitssätze")
+                    Hint("$sets ${if (sets==1) "Arbeitssatz" else "Arbeitssätze"} · $duration")
+                }
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint=Accent)
             }
+            HorizontalDivider(color=Line)
         }
     }
     if (count < shown.size) Action("Weitere Trainings laden") { count += 20 }

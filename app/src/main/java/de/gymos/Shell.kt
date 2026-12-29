@@ -412,6 +412,8 @@ fun GymScreen(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit) {
     val labels = listOf("Heute", "Training", "Coach", "Fortschritt")
     var goals by rememberSaveable { mutableStateOf(false) }
     var history by rememberSaveable { mutableStateOf(false) }
+    val historyState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    var detailOrigin by rememberSaveable { mutableStateOf("history") }
     val go: (Int) -> Unit = {
         detail = null
         history = it == 3
@@ -440,7 +442,7 @@ fun GymScreen(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit) {
     if (weight) Weigh(data, vm) { weight = false }
     BackHandler(page != 0 || detail != null) {
         when {
-            detail != null -> detail = null
+            detail != null -> if (detailOrigin == "today") go(0) else go(3)
             history -> history = false
             else -> go(0)
         }
@@ -572,8 +574,12 @@ fun GymScreen(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit) {
                         verticalArrangement = Arrangement.spacedBy(if (training) 8.dp else 12.dp),
                     ) {
                         if (session != null)
-                            Workout(stats, session, vm, go) {
+                            Workout(stats, session, vm, go,
+                                backFromDetail = { if (detailOrigin == "today") go(0) else go(3) },
+                                detailBackLabel = if (detailOrigin == "today") "Heute" else "Verlauf",
+                                doneFromDetail = { if (detailOrigin == "history") go(3) else go(0) }) {
                                 go(3)
+                                detailOrigin = "completion"
                                 detail = session.id
                             }
                         else
@@ -581,15 +587,17 @@ fun GymScreen(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit) {
                                 0 ->
                                     Overview(stats, vm, go) {
                                         go(3)
+                                        detailOrigin = "today"
                                         detail = it
                                     }
                                 1 -> Plans(stats, vm)
                                 2 -> Coach(stats, vm, go)
                                 3 -> {
                                     if (!history) Title("Fortschritt")
-                                    else TextButton({ history = false }) { Text("‹   Verlauf") }
-                                    if (history) History(stats, vm, go) { detail = it }
-                                    else Progress(stats, vm, go)
+                                    else TextButton({ history = false }) { Text("‹  Fortschritt") }
+                                    if (history) historyState.SaveableStateProvider("history") {
+                                        History(stats, vm, go) { detailOrigin = "history"; detail = it }
+                                    } else Progress(stats, vm, go)
                                 }
                             }
                     }

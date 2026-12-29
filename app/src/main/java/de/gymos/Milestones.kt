@@ -129,7 +129,7 @@ fun DayResult(stats: Analysis, session: WorkoutSession, vm: GymViewModel) {
             Text(r.limitations.first(), style = MaterialTheme.typography.bodyLarge)
             Label("Nächste Einheit")
             Text(r.recommendation, style = MaterialTheme.typography.bodyLarge)
-            r.projection?.let { Hint(it) } ?: Hint("Noch keine belastbare Prognose bei vergleichbarer Last und Reserve.")
+            Hint("Prognose · " + (r.projection ?: r.projectionReason ?: "Noch keine belastbare Prognose verfügbar."))
         }
         TextButton(onClick = { showDetails = !showDetails }, modifier = Modifier.heightIn(min = 48.dp)) {
             Text(if (showDetails) "Details ausblenden" else "Trainingsdetails ansehen")
