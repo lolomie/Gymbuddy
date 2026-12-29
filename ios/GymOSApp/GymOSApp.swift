@@ -128,6 +128,7 @@ struct GymRoot: View {
         .environment(\.layoutDirection, market.direction)
         .sheet(isPresented: $settingsOpen) {
             NavigationStack { SettingsPreview(theme: $theme, language: $language, goal: $goal) }
+            .environmentObject(trainingModel)
             .tint(palette.accent)
             .preferredColorScheme(theme.preferredScheme)
             .environment(\.gymPalette, palette)

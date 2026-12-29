@@ -218,3 +218,32 @@
 
 "history.previous" = "Previous";
 "history.next" = "Next";
+
+"backup.title" = "Backup";
+"backup.scope" = "Native JSON backup: workouts, plans, exercise catalogue and cardio. App language, appearance, separately selected goal and CREW are not included. Do not import an Android backup.";
+"backup.unencrypted" = "The file contains personal training data and is unencrypted. Choose a private location. iCloud Drive or other file providers may sync it; GYM.OS does not upload it.";
+"backup.export" = "Export JSON";
+"backup.import" = "Select and review JSON";
+"backup.localUnavailable" = "The local store is not open yet. Existing data will not be replaced with an empty store.";
+"backup.finishWorkout" = "Finish your active workout before restoring. Export is still available.";
+"backup.preparing" = "Preparing backup…";
+"backup.applying" = "Saving reviewed backup…";
+"backup.preview" = "Reviewed backup";
+"backup.count.workouts" = "Completed workouts";
+"backup.count.sets" = "Confirmed sets";
+"backup.count.exercises" = "Exercises";
+"backup.count.plans" = "Training plans";
+"backup.count.cardio" = "Cardio sessions";
+"backup.importActive" = "This backup contains an active workout. It will be available again after restoring.";
+"backup.replace.detail" = "All current local workout, plan and cardio data will be replaced by this backup, not merged. Export your current data first if you want to keep it.";
+"backup.replace" = "Replace local data";
+"backup.cancel" = "Cancel";
+"backup.export.warning" = "Save unencrypted backup?";
+"backup.replace.confirm" = "Replace all local data?";
+"backup.exported" = "Backup exported.";
+"backup.restored" = "Reviewed backup restored.";
+"backup.error.export" = "Could not export the backup. Your local data remains unchanged.";
+"backup.error.read" = "The file is unreadable or is not a supported native GYM.OS backup. No data was replaced.";
+"backup.error.size" = "The file exceeds the 20 MiB limit. No data was replaced.";
+"backup.error.restore" = "Restore failed. Your previous local data remains unchanged.";
+"backup.error.stale" = "Local data changed. Select and review the backup again.";

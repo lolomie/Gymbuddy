@@ -242,6 +242,7 @@ struct SettingsPreview: View {
                 Label(copy("settings.privacy"), systemImage: "lock.shield").font(.headline)
                 GymHint(title: copy("settings.privacy.detail"))
             }
+            LocalBackupCard()
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button(copy("common.done")) { dismiss() } } }

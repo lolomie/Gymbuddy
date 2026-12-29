@@ -53,6 +53,27 @@ final class LocalTrainingModel: ObservableObject {
         }
     }
 
+    /// The caller presents the user's file exporter; the app never writes to a remote service.
+    func exportBackup() async throws -> Data {
+        guard let store, !busy else { throw GymCoreError.invalid("Local store is unavailable") }
+        busy = true
+        defer { busy = false }
+        let bytes = try await store.exportNativeBackup()
+        try Task.checkCancellation()
+        return bytes
+    }
+
+    /// The caller has reviewed the exact immutable candidate and explicitly confirmed replacing.
+    /// A changed revision or an active workout fails closed, never overwriting newer local state.
+    func restoreReviewedBackup(_ candidate: NativeBackupPreview, expectedRevision: UUID) async -> Bool {
+        guard let state = readState, state.revision == expectedRevision,
+              state.snapshot.live == nil, !busy else { return false }
+        let replacement = candidate.snapshot
+        let restored = await transact { data in data = replacement }
+        if restored { lastCompletedSessionID = nil }
+        return restored
+    }
+
     func start(named name: String) async {
         guard snapshot?.live == nil else { failure = .active; return }
         _ = await transact { data in

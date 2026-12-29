@@ -218,3 +218,32 @@
 
 "history.previous" = "Zurück";
 "history.next" = "Weiter";
+
+"backup.title" = "Datensicherung";
+"backup.scope" = "Native JSON-Sicherung: Trainings, Pläne, Übungskatalog und Cardio. App-Sprache, Design, separat gewähltes Ziel und CREW sind nicht enthalten. Keine Android-Sicherung importieren.";
+"backup.unencrypted" = "Die Datei enthält persönliche Trainingsdaten und ist nicht verschlüsselt. Wähle einen privaten Speicherort. iCloud Drive oder andere Dateianbieter können die Datei selbst synchronisieren; GYM.OS lädt sie nicht hoch.";
+"backup.export" = "JSON exportieren";
+"backup.import" = "JSON auswählen und prüfen";
+"backup.localUnavailable" = "Der lokale Speicher konnte noch nicht geöffnet werden. Keine vorhandenen Daten werden durch einen neuen leeren Speicher ersetzt.";
+"backup.finishWorkout" = "Beende dein laufendes Training vor dem Wiederherstellen. Exportieren ist weiterhin möglich.";
+"backup.preparing" = "Sicherung wird vorbereitet …";
+"backup.applying" = "Geprüfte Sicherung wird gespeichert …";
+"backup.preview" = "Geprüfte Sicherung";
+"backup.count.workouts" = "Abgeschlossene Trainings";
+"backup.count.sets" = "Bestätigte Sätze";
+"backup.count.exercises" = "Übungen";
+"backup.count.plans" = "Trainingspläne";
+"backup.count.cardio" = "Cardio-Einheiten";
+"backup.importActive" = "Diese Sicherung enthält ein laufendes Training. Es wird nach der Wiederherstellung wieder geöffnet.";
+"backup.replace.detail" = "Deine gesamten bisherigen lokalen Trainings-, Plan- und Cardio-Daten werden durch diese Sicherung ersetzt, nicht zusammengeführt. Exportiere zuerst deine aktuellen Daten, wenn du sie behalten möchtest.";
+"backup.replace" = "Lokale Daten ersetzen";
+"backup.cancel" = "Abbrechen";
+"backup.export.warning" = "Unverschlüsselte Sicherung speichern?";
+"backup.replace.confirm" = "Alle lokalen Daten wirklich ersetzen?";
+"backup.exported" = "Sicherung wurde exportiert.";
+"backup.restored" = "Die geprüfte Sicherung wurde wiederhergestellt.";
+"backup.error.export" = "Die Sicherung konnte nicht exportiert werden. Deine lokalen Daten bleiben erhalten.";
+"backup.error.read" = "Die Datei ist nicht lesbar oder keine unterstützte native GYM.OS-Sicherung. Es wurde nichts ersetzt.";
+"backup.error.size" = "Die Datei überschreitet das Größenlimit von 20 MiB. Es wurde nichts ersetzt.";
+"backup.error.restore" = "Wiederherstellung fehlgeschlagen. Die bisherigen lokalen Daten bleiben erhalten.";
+"backup.error.stale" = "Die lokalen Daten haben sich geändert. Wähle und prüfe die Sicherung erneut.";
