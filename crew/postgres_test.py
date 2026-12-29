@@ -77,7 +77,7 @@ class PostgresCrewTests(test_server.CrewTests):
             db.execute('create role crew_api login')
             db.execute('create schema gymcrew authorization crew_api')
         api_dsn=self.dsn.replace('crew_test@','crew_api@')
-        env=patch.dict(os.environ,CREW_PG_DSN=api_dsn,CREW_ENABLED='1')
+        env=patch.dict(os.environ,CREW_PG_DSN=api_dsn,CREW_ENABLED='1',CREW_MEDIA_ENABLED='1')
         env.start()
         self.addCleanup(env.stop)
         server.init()

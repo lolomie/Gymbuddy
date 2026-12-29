@@ -18,6 +18,23 @@ import org.json.JSONObject
 // Only explicit requests cross this boundary. No access to Room or the training ViewModel.
 internal class CrewFailure(val status: Int) : Exception()
 
+internal const val CREW_MEDIA_UNAVAILABLE = "Fotos für die Online-Testversion noch nicht freigegeben."
+
+// Only a genuine JSON boolean in an authenticated feed grants the capability.
+// Strings, numbers, missing values, old API versions and disconnected sessions deny by default.
+internal fun crewMediaEnabled(connected: Boolean, capability: Any?): Boolean =
+    connected && capability == true
+
+internal fun crewRequiresMedia(op: String, kind: Any?, hasImage: Boolean): Boolean =
+    op == "media" || (op == "publish" && kind == "snap") || hasImage
+
+internal fun crewOperationAllowed(
+    mediaEnabled: Boolean,
+    op: String,
+    kind: Any?,
+    hasImage: Boolean,
+): Boolean = mediaEnabled || !crewRequiresMedia(op, kind, hasImage)
+
 internal fun JSONObject.list(name: String): List<JSONObject> {
     val a = optJSONArray(name) ?: return emptyList()
     return List(a.length()) { a.getJSONObject(it) }
@@ -31,16 +48,25 @@ internal data class CrewState(
     val invitation: String = "",
     val picture: Bitmap? = null,
     val expires: Long = 0,
-)
+) {
+    val mediaEnabled: Boolean get() = crewMediaEnabled(connected, page?.opt("mediaEnabled"))
 
-internal class CrewClient(private val scope: CoroutineScope) {
+    fun allows(op: String, body: JSONObject): Boolean =
+        crewOperationAllowed(mediaEnabled, op, body.opt("kind"), body.has("image"))
+}
+
+internal class CrewClient(
+    private val scope: CoroutineScope,
+    private val testTransport: (suspend (JSONObject) -> JSONObject)? = null,
+) {
     private var bearer = ""
     private val mutable = MutableStateFlow(CrewState())
     val state = mutable.asStateFlow()
     private var job: Job? = null
 
-    private suspend fun request(body: JSONObject): JSONObject =
-        withContext(Dispatchers.IO) {
+    private suspend fun request(body: JSONObject): JSONObject {
+        testTransport?.let { return it(body) }
+        return withContext(Dispatchers.IO) {
             val url = BuildConfig.CREW_URL
             check(url.startsWith("https://"))
             val c = URL(url).openConnection() as HttpsURLConnection
@@ -62,6 +88,7 @@ internal class CrewClient(private val scope: CoroutineScope) {
                 c.disconnect()
             }
         }
+    }
 
     fun clearPhoto() {
         mutable.update { it.copy(picture = null, expires = 0) }
@@ -75,14 +102,33 @@ internal class CrewClient(private val scope: CoroutineScope) {
 
     fun run(op: String, body: JSONObject = JSONObject(), ok: (JSONObject) -> Unit = {}) {
         if (mutable.value.busy) return
+        // Reject media locally before serialization or network access, independently of the UI.
+        if (!mutable.value.allows(op, body)) {
+            mutable.update { it.copy(error = CREW_MEDIA_UNAVAILABLE, picture = null, expires = 0) }
+            return
+        }
+        // Snapshot the permitted request so callers cannot mutate its payload while it is queued.
+        val payload = JSONObject(body.toString()).put("op", op).apply {
+            if (!has("request")) put("request", uid())
+        }
         mutable.update { it.copy(busy = true, error = "", picture = null, invitation = "") }
         job =
             scope.launch {
                 try {
-                    val result =
-                        request(
-                            body.put("op", op).apply { if (!has("request")) put("request", uid()) }
-                        )
+                    ensureActive()
+                    // A previously true capability is not enough if the operator disabled media
+                    // while the camera/picker was open. Recheck with a fresh authenticated feed
+                    // before sending a media body or requesting a remote image.
+                    if (crewRequiresMedia(op, payload.opt("kind"), payload.has("image"))) {
+                        val fresh = request(JSONObject().put("op", "feed"))
+                        ensureActive()
+                        mutable.update { it.copy(page = fresh) }
+                    }
+                    if (!mutable.value.allows(op, payload)) {
+                        mutable.update { it.copy(error = CREW_MEDIA_UNAVAILABLE, picture = null, expires = 0) }
+                        return@launch
+                    }
+                    val result = request(payload)
                     ensureActive()
                     if (op in listOf("logout", "delete_account")) {
                         bearer = ""
@@ -109,7 +155,10 @@ internal class CrewClient(private val scope: CoroutineScope) {
                         if (op != "feed") ok(result)
                         val page =
                             if (op == "feed") result else request(JSONObject().put("op", "feed"))
-                        mutable.update { it.copy(page = page) }
+                        mutable.update {
+                            val next = it.copy(page = page)
+                            if (next.mediaEnabled) next else next.copy(picture = null, expires = 0)
+                        }
                     }
                     if (op == "export" || op == "feed") ok(result)
                 } catch (e: CancellationException) {

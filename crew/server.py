@@ -11,6 +11,19 @@ from starlette.concurrency import run_in_threadpool
 
 app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
 DAY=86400
+
+def media_enabled():
+    # Only an explicit opt-in permits hosted photo testing. A local SQLite
+    # instance still behaves as before unless its operator explicitly opts out.
+    flag=os.getenv('CREW_MEDIA_ENABLED')
+    if flag is not None:
+        return flag=='1'
+    return not (os.getenv('VERCEL') or os.getenv('CREW_PG_DSN'))
+
+def media_guard(op,p):
+    if not media_enabled() and (op=='media' or (op=='publish' and p.get('kind')=='snap') or 'image' in p):
+        raise HTTPException(403,'CREW_MEDIA_DISABLED')
+
 def dbfile():
     return os.environ['CREW_DB']
 
@@ -165,6 +178,9 @@ async def endpoint(request:Request):
 def rpc(token,p):
     now=int(time.time())
     op=clean(p['op'])
+    # Reject hosted media before database access, quotas, decoding or persistence.
+    # The client must also gate before transmit: server rejection cannot undo upload.
+    media_guard(op,p)
     # Commit the attempt before executing the operation so rejected requests
     # cannot evade the request quota by rolling back the mutation transaction.
     # Login attempts share one bounded bucket; edge per-IP limits are still required.
@@ -194,7 +210,7 @@ def rpc(token,p):
             q('update person set device=null,push=0 where id=?',(u,))
             value=secrets.token_urlsafe(32)
             q('insert into session values(?,?,?)',(digest(value),u,now+DAY*7))
-            return dict(token=value)
+            return dict(token=value,mediaEnabled=bool(media_enabled()))
         session=q('select person from session where hash=?',(digest(token),)).fetchone()
         check(session,401)
         u=session[0]
@@ -205,6 +221,7 @@ def rpc(token,p):
                 res['posts']=[dict(r) for r in q('select kind,body,created,expires from post where author=?',(u,))]
                 res['preferences']=dict(q('select push,zone,quiet_start,quiet_end from person where id=?',(u,)).fetchone())
                 return res
+            res['mediaEnabled']=bool(media_enabled())
             res['friends']=[dict(r) for r in q("""select id,name,cast(exists(select 1 from preference where a=? and b=id and kind='mute') as integer) muted from person where id in (select a from pair where b=? union select b from pair where a=?) order by name""",(u,u,u))]
             res['teams']=[]
             for t in q('select * from team where id in (select team from member where person=?)',(u,)):
@@ -235,7 +252,7 @@ def rpc(token,p):
                     if 'Erholungswoche' not in responses:count+=1
                 friend['weeks']=count
             for r in q('select post.*,person.name from post join person on author=person.id where (author=? or post.id in (select post from recipient where person=?)) and post.rowid<? order by post.rowid desc',(u,u,int(p.get('before',2**63-1)))):
-                if not visible(db,u,r,now):continue
+                if not visible(db,u,r,now) or (r['kind']=='snap' and not media_enabled()):continue
                 row=dict(r);row.pop('seq',None)
                 row['cursor']=q('select rowid from post where id=?',(r['id'],)).fetchone()[0]
                 row['feedback']=[dict(f) for f in q('select reaction,reply,seen,name from recipient join person on person.id=recipient.person where post=? and (?=1 or recipient.person=?)',(r['id'],int(u==r['author']),u))]

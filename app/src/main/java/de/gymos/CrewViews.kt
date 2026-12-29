@@ -67,7 +67,7 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
         if (!state.connected) {
             Title("Dein Kreis.")
             Hint(
-                "Private Beta für Erwachsene. Nur ausgewählte Beiträge gehen an den Server. Keine automatische Übertragung deines Trainings. Fotos sind bis zu 24 Stunden sichtbar. Andere können Kopien anfertigen."
+                "Private Beta für Erwachsene. Nur ausgewählte Beiträge gehen an den Server. Keine automatische Übertragung deines Trainings. Fotos sind in der Online-Testversion standardmäßig nicht freigegeben."
             )
             Field("Anzeigename", name) { name = it.take(32) }
             Field("Einmaliger Zugangscode", code) { code = it.trim() }
@@ -81,6 +81,7 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
             return@Sheet
         }
         Choices(listOf("Momente", "Freunde", "Inbox", "Profil"), tab) { tab = it }
+        if (!state.mediaEnabled) Hint(CREW_MEDIA_UNAVAILABLE)
         val page = state.page
         val me = page?.optString("id")
         val posts = page?.list("posts").orEmpty().filter { it.getLong("expires") > tick }
@@ -246,7 +247,10 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
                     }
                 }
             }
-            val shown = posts.filter { tab != "Inbox" || it.getString("author") != me }
+            val shown = posts.filter {
+                (tab != "Inbox" || it.getString("author") != me) &&
+                    (state.mediaEnabled || it.getString("kind") != "snap")
+            }
             if (shown.isEmpty() && !state.busy) Hint("Keine aktuellen Beiträge.")
             shown.forEach { p ->
                 val id = p.getString("id")
@@ -263,7 +267,8 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
                             ((tick - p.getLong("created")) / 60).coerceAtLeast(0) +
                             " Min."
                     )
-                    if (kind == "snap") Action("Foto ansehen") { act("media") }
+                    if (kind == "snap" && state.mediaEnabled)
+                        Action("Foto ansehen") { act("media") }
                     if (kind == "plan")
                         Route("Plan ansehen", JSONObject(body).getString("name")) { plan = body }
                     else if (body.isNotBlank()) Heading(body, 18)
@@ -329,7 +334,7 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
     target?.let { audience -> Composer(a, audience, client, vm) { target = null } }
     plan?.let { raw -> ImportSheet(a.data, vm, raw) { plan = null } }
     state.picture
-        ?.takeIf { tick < state.expires }
+        ?.takeIf { state.mediaEnabled && tick < state.expires }
         ?.let { img ->
             Sheet("Gym-Moment", { client.clearPhoto() }) {
                 Image(img.asImageBitmap(), "Geteiltes Foto", Modifier.fillMaxWidth())
@@ -342,22 +347,48 @@ private fun Composer(a: Analysis, to: JSONObject, client: CrewClient, vm: GymVie
     val c = LocalContext.current
     val scope = rememberCoroutineScope()
     val state by client.state.collectAsState()
-    var kind by remember { mutableStateOf("Foto") }
+    var kind by remember { mutableStateOf(if (state.mediaEnabled) "Foto" else "Status") }
     var image by remember { mutableStateOf("") }
     var caption by remember { mutableStateOf("") }
     var selection by remember(kind) { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     var decoding by remember { mutableStateOf(false) }
     var sharing by remember { mutableStateOf(false) }
+    var photoJob by remember { mutableStateOf<Job?>(null) }
     val temp = remember { File(c.cacheDir, "sharing/${uid()}.jpg") }
-    DisposableEffect(Unit) { onDispose { temp.delete() } }
+    DisposableEffect(Unit) {
+        onDispose {
+            photoJob?.cancel()
+            temp.delete()
+        }
+    }
+    LaunchedEffect(state.mediaEnabled) {
+        if (!state.mediaEnabled) {
+            photoJob?.cancel()
+            image = ""
+            caption = ""
+            decoding = false
+            temp.delete()
+            if (kind == "Foto") kind = "Status"
+        }
+    }
     fun prepare(uri: Uri) {
+        // Activity result callbacks can run after a session or capability changed.
+        if (!client.state.value.mediaEnabled) {
+            temp.delete()
+            image = ""
+            return
+        }
         image = ""
         error = ""
         decoding = true
-        scope.launch {
+        photoJob = scope.launch {
             try {
-                image = preparePhoto(c, uri)
+                val prepared = preparePhoto(c, uri)
+                ensureActive()
+                if (client.state.value.mediaEnabled) image = prepared
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 error = "Foto konnte nicht verarbeitet werden."
             } finally {
@@ -381,13 +412,16 @@ private fun Composer(a: Analysis, to: JSONObject, client: CrewClient, vm: GymVie
             "Mission" to "challenge",
             "Plan" to "plan",
             "Termin" to "date",
-        )
+        ).filterKeys { state.mediaEnabled || it != "Foto" }
     Sheet("Gym-Moment", close) {
         Label("An " + to.getString("name"))
+        if (!state.mediaEnabled) Hint(CREW_MEDIA_UNAVAILABLE)
         Choices(modes.keys.toList(), kind) { kind = it }
         var body = selection
         when (kind) {
-            "Foto" -> {
+            "Foto" -> if (!state.mediaEnabled) {
+                body = ""
+            } else {
                 Hint(
                     "Keine fremden Personen ohne Zustimmung. Bis zu 24 Stunden sichtbar. Empfänger können Kopien erstellen."
                 )
@@ -404,8 +438,9 @@ private fun Composer(a: Analysis, to: JSONObject, client: CrewClient, vm: GymVie
                         Modifier.fillMaxWidth().heightIn(max = 300.dp),
                     )
                 }
-                if (!decoding) {
+                if (!decoding && !state.busy) {
                     Action(if (image.isBlank()) "Kamera öffnen" else "Neu aufnehmen") {
+                        if (!client.state.value.mediaEnabled || client.state.value.busy) return@Action
                         runCatching {
                                 temp.parentFile!!.mkdirs()
                                 camera.launch(FileProvider.getUriForFile(c, "de.gymos.files", temp))
@@ -413,6 +448,7 @@ private fun Composer(a: Analysis, to: JSONObject, client: CrewClient, vm: GymVie
                             .onFailure { error = "Keine Kamera verfügbar." }
                     }
                     Action("Aus Fotos wählen") {
+                        if (!client.state.value.mediaEnabled || client.state.value.busy) return@Action
                         pick.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
                     }
                 }
@@ -575,10 +611,12 @@ private fun Composer(a: Analysis, to: JSONObject, client: CrewClient, vm: GymVie
             "Bewusst senden",
             !state.busy &&
                 !decoding &&
-                (if (kind == "Foto") image.isNotBlank()
+                (if (kind == "Foto") state.mediaEnabled && image.isNotBlank()
                 else body.isNotBlank() && (body.length <= 300 || kind == "Plan")),
         ) {
-            val req = JSONObject(to.toString()).put("kind", modes.getValue(kind)).put("request", id)
+            if (kind == "Foto" && !client.state.value.mediaEnabled) return@Primary
+            val mode = modes[kind] ?: return@Primary
+            val req = JSONObject(to.toString()).put("kind", mode).put("request", id)
             req.remove("name")
             req.put("body", if (kind == "Plan") JSONObject(body) else body)
             if (kind == "Foto") req.put("image", image)

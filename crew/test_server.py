@@ -114,7 +114,7 @@ class CrewTests(unittest.TestCase):
     def setUp(self):
         directory=tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        env=patch.dict(os.environ,CREW_DB=directory.name+'/db',CREW_ENABLED='1')
+        env=patch.dict(os.environ,CREW_DB=directory.name+'/db',CREW_ENABLED='1',CREW_MEDIA_ENABLED='1')
         env.start()
         self.addCleanup(env.stop)
         server.init()
@@ -124,6 +124,55 @@ class CrewTests(unittest.TestCase):
     test_limits=staticmethod(test_limits)
     test_invites=staticmethod(test_invites)
     test_push_plan=staticmethod(test_push_plan)
+
+    def test_media_policy_default_and_opt_in(self):
+        with patch.dict(os.environ,{},clear=True):
+            self.assertTrue(server.media_enabled())
+            with patch.dict(os.environ,VERCEL='1'):
+                self.assertFalse(server.media_enabled())
+                with patch.dict(os.environ,CREW_MEDIA_ENABLED='1'):
+                    self.assertTrue(server.media_enabled())
+                with patch.dict(os.environ,CREW_MEDIA_ENABLED='true'):
+                    self.assertFalse(server.media_enabled())
+            with patch.dict(os.environ,CREW_PG_DSN='not-a-real-connection'):
+                self.assertFalse(server.media_enabled())
+            with patch.dict(os.environ,CREW_MEDIA_ENABLED='0'):
+                self.assertFalse(server.media_enabled())
+
+    def test_disabled_media_http_does_not_decode_or_touch_db(self):
+        client=TestClient(server.app)
+        samples=[dict(op='publish',kind='snap',image='not-an-image'),
+                 dict(op='media',post='unused'),
+                 dict(op='publish',kind='week',body='Noch offen',image='stray-image')]
+        # Fake the hosted environment; this DSN must never be connected to.
+        with patch.dict(os.environ,VERCEL='1',CREW_PG_DSN='not-a-real-connection',CREW_MEDIA_ENABLED='0'), \
+             patch.object(server,'jpeg',side_effect=AssertionError('unexpected image decoding')), \
+             patch.object(server,'tx',side_effect=AssertionError('unexpected DB access')):
+            for sample in samples:
+                r=client.post('/v1',json=sample)
+                self.assertEqual(r.status_code,403)
+                self.assertEqual(r.json(),{'detail':'CREW_MEDIA_DISABLED'})
+                self.assertEqual(r.headers['Cache-Control'],'no-store')
+
+    def test_disabled_media_keeps_text_and_filters_old_snap(self):
+        a,b=map(login,'AB')
+        connect(a,b)
+        self.assertIs(call(a,'feed')['mediaEnabled'],True)
+        snap=call(a,'publish',kind='snap',other=pid(b),image=photo())['id']
+        with patch.dict(os.environ,CREW_MEDIA_ENABLED='0'):
+            with server.tx() as db:code=server.grant(db)
+            logged_in=call('','login',code=code,name='C')
+            self.assertIs(logged_in['mediaEnabled'],False)
+            self.assertIs(call(b,'feed')['mediaEnabled'],False)
+            self.assertFalse(call(b,'feed')['posts'])
+            self.assertFalse(call(a,'feed')['posts'])
+            call(a,'publish',403,kind='snap',other=pid(b),image=photo())
+            call(b,'media',403,post=snap)
+            with server.tx() as db:self.assertEqual(db.execute('select count(*) from media').fetchone()[0],1)
+            week=call(a,'publish',kind='week',other=pid(b),body='Wochenziel erreicht')['id']
+            self.assertEqual([p['id'] for p in call(b,'feed')['posts']],[week])
+            call(a,'delete_account')
+            with server.tx() as db:self.assertEqual(db.execute('select count(*) from media').fetchone()[0],0)
 
     def test_delivery(self):
         import worker
