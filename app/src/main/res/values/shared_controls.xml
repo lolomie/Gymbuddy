@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shared_today">Heute</string>
+    <string name="shared_training">Training</string>
+    <string name="shared_coach">Coach</string>
+    <string name="shared_crew">CREW</string>
+    <string name="shared_progress">Fortschritt</string>
+    <string name="shared_history">Verlauf</string>
+    <string name="shared_settings">Einstellungen</string>
+    <string name="shared_resume_training">Training fortsetzen</string>
+    <string name="shared_cancel">Abbrechen</string>
+    <string name="shared_close">Schließen</string>
+    <string name="shared_back">Zurück</string>
+    <string name="shared_ok">OK</string>
+    <string name="shared_progress_back">"‹  Fortschritt"</string>
+</resources>

@@ -12,6 +12,8 @@ plugins {
 
 val withLocalAi = providers.gradleProperty("localAiRuntime").orNull == "true"
 val withAppearancePreview = providers.gradleProperty("appearancePreview").orNull == "true"
+// Translation QA resources enter only deliberately requested debug builds.
+val withLocalePilot = providers.gradleProperty("localePilot").orNull == "true"
 val withOnlineKnowledgePreview = providers.gradleProperty("onlineKnowledgePreview").orNull == "true"
 val crewUrl = providers.gradleProperty("crewUrl").orNull.orEmpty()
 require(crewUrl.isEmpty() || crewUrl.matches(Regex("https://[a-zA-Z0-9.-]+(:[0-9]+)?/v1")))
@@ -45,6 +47,7 @@ fun javaString(value: String) = buildString {
 
 android {
     sourceSets["debug"].java.srcDir(if (withPush) "src/withPush/java" else "src/noPush/java")
+    if (withLocalePilot) sourceSets["debug"].res.srcDir("src/localePilot/res")
     if (crewUrl.isNotEmpty()) sourceSets["debug"].res.srcDir("src/crew/res")
     sourceSets["release"].java.srcDir("src/noPush/java")
     if (withPush) {
@@ -55,12 +58,14 @@ android {
         getByName("debug") {
             buildConfigField("String", "CREW_URL", javaString(crewUrl))
             buildConfigField("String", "COACH_URL", javaString(coachUrl))
+            buildConfigField("boolean", "LOCALE_PILOT", withLocalePilot.toString())
             buildConfigField("boolean", "APPEARANCE_PREVIEW", withAppearancePreview.toString())
             buildConfigField("boolean", "ONLINE_KNOWLEDGE_PREVIEW", withOnlineKnowledgePreview.toString())
         }
         getByName("release") {
             buildConfigField("String", "CREW_URL", javaString(""))
             buildConfigField("String", "COACH_URL", javaString(""))
+            buildConfigField("boolean", "LOCALE_PILOT", "false")
             buildConfigField("boolean", "APPEARANCE_PREVIEW", "false")
             buildConfigField("boolean", "ONLINE_KNOWLEDGE_PREVIEW", "false")
         }

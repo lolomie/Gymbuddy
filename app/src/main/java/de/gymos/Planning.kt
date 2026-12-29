@@ -21,11 +21,13 @@ import kotlin.math.roundToInt
 
 @Composable
 internal fun TrainingDisclosure(title: String, detail: String? = null, expanded: Boolean, change: (Boolean) -> Unit) {
+    val action = gymSharedText(if (expanded) R.string.shared_close else R.string.shared_open_action)
+    val state = gymSharedText(if (expanded) R.string.shared_expanded else R.string.shared_collapsed)
     Row(
         Modifier.fillMaxWidth()
-            .clickable(onClickLabel = if (expanded) "Schließen" else "Öffnen") { change(!expanded) }
+            .clickable(onClickLabel = action) { change(!expanded) }
             .heightIn(min = 56.dp)
-            .semantics { stateDescription = if (expanded) "Geöffnet" else "Geschlossen" }
+            .semantics { stateDescription = state }
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -171,7 +173,7 @@ fun Picker(
     val selectedGears = if (readOnly) transientGears else data.options.gears
     Sheet("Übungen", close) {
         if (select == null && !readOnly && openCardio != null)
-            Route("Cardio / Ausdauer", "Einheit erfassen · getrennt vom Krafttraining", openCardio)
+            Route(gymSharedText(R.string.cardio_catalog_entry), gymSharedText(R.string.cardio_catalog_detail), openCardio)
         Field("Übung oder Gerät suchen", search) {
             search = it
             family = null
