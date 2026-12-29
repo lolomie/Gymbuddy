@@ -1,0 +1,16 @@
+<resources>
+<string name="buddy">Coach</string>
+<string name="basis">Repeat the exercise with the same equipment and complete working sets so you can compare your performance.</string>
+<string name="check_load">Check your technique and load before increasing it. Your comparison data or target range suggests a review.</string>
+<string name="hold">You had no repetitions left in reserve. Keep the same load.</string>
+<string name="unknown">Your repetitions in reserve are unknown. Keep the same load for now and note how many more repetitions you could have done.</string>
+<string name="one">Do one more repetition at the same load. You recorded repetitions in reserve for every set.</string>
+<string name="raise">All sets reached the upper target with repetitions in reserve. Try the next load increment at the lower end of your target range.</string>
+<string name="step">The next load increment is too large. Check for a smaller increment or keep the same load.</string>
+<string name="maintain">Your focus is maintaining performance. Repeat the sets with good technique.</string>
+<string name="unsure">Keep your technique comparable. For assisted exercises, less assistance means more load. Check the effective load yourself.</string>
+<string name="incomplete">No comparable working sets yet. Start with an exercise you want to repeat.</string>
+<string name="missed">This scheduled session was left incomplete in two weeks. Would another day work better?</string>
+<string name="conflict">You have fewer available days than planned sessions. Review next week’s schedule.</string>
+<string name="continue_work">Your workout is still open. Resume it in Training.</string>
+</resources>
