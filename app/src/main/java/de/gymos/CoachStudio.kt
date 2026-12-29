@@ -145,13 +145,14 @@ private fun CoachQuestionFrame(close: () -> Unit, body: @Composable ColumnScope.
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
+internal fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, onlineKnowledgeClient: OnlineKnowledgeClient? = null, close: () -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
     var run by remember { mutableStateOf<CoachQuestionRun?>(null) }
     var serial by remember { mutableLongStateOf(0L) }
     val query = run?.question
     var previous by remember { mutableStateOf<Question?>(null) }
     var dialog by remember { mutableStateOf("") }
+    var onlineKnowledgeOpen by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     val selected by vm.coachChoice.collectAsState()
@@ -226,6 +227,7 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
             CoachSource.CLOUD_OWNER -> "Cloud-KI · Entwicklertest"
             CoachSource.OFFLINE -> "Offline-Coach"
         }, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (BuildConfig.ONLINE_KNOWLEDGE_PREVIEW && onlineKnowledgeClient != null) Route("Online-Wissenscoach", "Optionale allgemeine Themen · keine Trainingsdaten") { onlineKnowledgeOpen = true }
         if (query == null) {
             Heading("Was möchtest du wissen?", 24)
             val chips =
@@ -354,6 +356,7 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
             "Dein Fragetext bleibt auf diesem Gerät."
             else "Fragetext bleibt lokal. Cloud-KI erhält nur freigegebene Fakten.")
     })
+    if (onlineKnowledgeOpen && BuildConfig.ONLINE_KNOWLEDGE_PREVIEW && onlineKnowledgeClient != null) OnlineKnowledgeSheet(onlineKnowledgeClient) { onlineKnowledgeOpen = false }
     conversationChoice?.let { captured ->
         CloudConversationSheet(vm, a, initial = text, captured = captured) { conversationChoice = null }
     }
