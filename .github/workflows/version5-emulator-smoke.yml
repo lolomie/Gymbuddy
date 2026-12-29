@@ -47,11 +47,60 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
-          "$ANDROID_HOME/emulator/emulator" -avd gymos-ci -no-window -no-audio -no-snapshot -wipe-data -no-boot-anim -gpu swiftshader_indirect -accel on -memory 2048 >"$RUNNER_TEMP/gymos-emulator.log" 2>&1 &
+          export ANDROID_SERIAL=emulator-5554
+          emu="$ANDROID_HOME/emulator/emulator"
+          emu_log="$RUNNER_TEMP/gymos-emulator.log"
+          emulator_pid=''
+          cleanup() {
+            rc=$?
+            trap - EXIT
+            if [ "$rc" -ne 0 ]; then
+              echo '::group::Bounded emulator failure diagnostics'
+              timeout 10 adb devices -l || true
+              if [ -n "$emulator_pid" ]; then
+                ps -p "$emulator_pid" -o pid,stat,etime,comm || true
+              fi
+              tail -n 120 "$emu_log" 2>/dev/null || true
+              timeout 10 adb shell getprop sys.boot_completed || true
+              echo '::endgroup::'
+            fi
+            timeout 10 adb emu kill >/dev/null 2>&1 || true
+            if [ -n "$emulator_pid" ]; then
+              kill "$emulator_pid" 2>/dev/null || true
+            fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          "$emu" -version
+          timeout 20 adb start-server
+          "$emu" -avd gymos-ci -port 5554 -no-window -no-audio -no-snapshot -wipe-data -no-boot-anim -gpu swiftshader -accel on -memory 3072 >"$emu_log" 2>&1 &
           emulator_pid=$!
-          trap 'adb emu kill >/dev/null 2>&1 || true; kill "$emulator_pid" 2>/dev/null || true' EXIT
-          timeout 240 adb wait-for-device
-          timeout 240 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'
+          deadline=$((SECONDS + 240))
+          until [ "$(timeout 8 adb get-state 2>/dev/null || true)" = device ]; do
+            if ! kill -0 "$emulator_pid" 2>/dev/null; then
+              echo '::error::Emulator process exited before ADB registration.'
+              exit 1
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo '::error::Emulator process did not register a usable ADB device within 240 seconds.'
+              exit 124
+            fi
+            sleep 3
+          done
+          echo 'ADB registration succeeded.'
+          deadline=$((SECONDS + 240))
+          until [ "$(timeout 8 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = 1 ]; do
+            if ! kill -0 "$emulator_pid" 2>/dev/null; then
+              echo '::error::Emulator exited before Android boot completed.'
+              exit 1
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo '::error::ADB connected, but Android boot did not complete within 240 seconds.'
+              exit 124
+            fi
+            sleep 3
+          done
+          echo 'Android boot completed.'
           adb shell input keyevent 82
           adb shell settings put global window_animation_scale 0
           adb shell settings put global transition_animation_scale 0
@@ -63,7 +112,6 @@ jobs:
           adb shell pm clear de.gymos
           tests="de.gymos.DatabaseTest#publishedDownloadsBackup,de.gymos.DatabaseTest#offlineLifecycleAndRestore,de.gymos.DatabaseTest#versionTwoAndInterruptedRestore,de.gymos.DesignAccessibilityDeviceTest#largeFontWeekAndWrappedChoicesExposeReadableStatus,de.gymos.NavigationTest#fullCoachSentence,de.gymos.NavigationTest#compactAndWideLayout"
           timeout 720 adb shell am instrument -w -e class "$tests" de.gymos.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/gymos-test.log"
-          # am instrument may report test failure with exit code zero; require all six successes.
           grep -E '^OK \(6 tests\)' "$RUNNER_TEMP/gymos-test.log"
           ! grep -E 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed|INSTRUMENTATION_ABORTED' "$RUNNER_TEMP/gymos-test.log"
       # No model weights, user credentials, signing secrets, uploaded APKs/screenshots, or production endpoints.
