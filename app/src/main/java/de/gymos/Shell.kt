@@ -390,6 +390,88 @@ fun Sheet(title: String, close: () -> Unit, body: @Composable ColumnScope.() -> 
     }
 }
 
+/** CREW is a first-class tab without ever shifting the legacy local route numbers. */
+internal enum class GymTab(val legacyPage: Int?, val label: String) {
+    TODAY(0, "Heute"), TRAINING(1, "Training"), COACH(2, "Coach"), CREW(null, "CREW"), PROGRESS(3, "Fortschritt");
+    companion object {
+        fun fromLegacy(page: Int) = entries.firstOrNull { it.legacyPage == page } ?: TODAY
+        fun available(crewConfigured: Boolean) = entries.filter { crewConfigured || it != CREW }
+    }
+}
+
+@Composable
+internal fun GymBottomTabs(tabs: List<GymTab>, activeTab: GymTab, canLeave: Boolean, select: (GymTab) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
+        val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+        val rows = if (tabs.size == 5 && scale >= 1.5f && maxWidth < 500.dp) listOf(tabs.take(3), tabs.drop(3)) else listOf(tabs)
+        Column(Modifier.fillMaxWidth()) {
+            rows.forEach { rowTabs ->
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                rowTabs.forEach { tab ->
+                    val active = tab == activeTab
+                    val tint = if (active) Accent else Muted
+                    Column(
+                        Modifier.weight(if (tab == GymTab.PROGRESS) 1.2f else 1f)
+                            .selectable(active, enabled = canLeave || tab == GymTab.CREW, role = Role.Tab) { select(tab) }
+                            .heightIn(min = 56.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            Modifier.size(52.dp, 32.dp)
+                                .background(
+                                    if (active) Raised else Color.Transparent,
+                                    RoundedCornerShape(14.dp),
+                                )
+                                .border(
+                                    if (active) 1.dp else 0.dp,
+                                    if (active) Accent else Color.Transparent,
+                                    RoundedCornerShape(14.dp),
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            when (tab) {
+                                GymTab.TODAY -> Icon(Icons.Default.Home, null, tint = tint)
+                                GymTab.TRAINING ->
+                                    Icon(
+                                        painterResource(R.drawable.weight),
+                                        null,
+                                        tint = tint,
+                                    )
+                                GymTab.COACH ->
+                                    Icon(
+                                        painterResource(R.drawable.mark),
+                                        null,
+                                        tint = tint,
+                                        modifier = Modifier.size(32.dp),
+                                    )
+                                GymTab.CREW -> Icon(painterResource(R.drawable.crew), null, tint = tint, modifier = Modifier.size(24.dp))
+                                GymTab.PROGRESS ->
+                                    Icon(
+                                        painterResource(R.drawable.trend),
+                                        null,
+                                        tint = tint,
+                                    )
+                            }
+                        }
+                        Text(
+                            tab.label,
+                            fontSize = 12.sp,
+                            lineHeight = 15.sp,
+                            fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Medium,
+                            color = tint,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        )
+                    }
+                }
+            }
+            }
+        }
+    }
+}
+
 @Composable
 fun GymScreen(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit) {
     var page by rememberSaveable { mutableIntStateOf(if (data.live != null) 1 else 0) }
@@ -409,17 +491,44 @@ fun GymScreen(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit) {
         onPauseOrDispose {}
     }
     val stats = remember(data, today) { Analysis(data, today, clock.zone) }
-    val labels = listOf("Heute", "Training", "Coach", "Fortschritt")
+    val crewRequested by vm.showCrew.collectAsState()
+    val crewSelected = crewRequested && BuildConfig.CREW_URL.isNotBlank()
+    val activeTab = if (crewSelected) GymTab.CREW else GymTab.fromLegacy(page)
+    val availableTabs = GymTab.available(BuildConfig.CREW_URL.isNotBlank())
+    val crewCanLeave = if (crewSelected) {
+        val clientState by vm.crew.state.collectAsState()
+        val recovery by vm.crew.recoveryCode.collectAsState()
+        !clientState.busy && recovery.isBlank()
+    } else true
+    fun leaveCrew(): Boolean {
+        if (crewSelected && !vm.crew.closeView()) return false
+        vm.showCrew.value = false
+        return true
+    }
     var goals by rememberSaveable { mutableStateOf(false) }
     var history by rememberSaveable { mutableStateOf(false) }
     val historyState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     var detailOrigin by rememberSaveable { mutableStateOf("history") }
-    val go: (Int) -> Unit = {
-        detail = null
-        history = it == 3
-        page = it
+    val go: (Int) -> Unit = { target ->
+        if (leaveCrew()) {
+            detail = null
+            history = target == GymTab.PROGRESS.legacyPage
+            page = GymTab.fromLegacy(target).legacyPage ?: 0
+        }
     }
-    LaunchedEffect(data.live?.id) { if (data.live != null) go(1) }
+    fun selectTab(tab: GymTab) {
+        if (tab == GymTab.CREW) {
+            if (!crewSelected) {
+                detail = null; history = false
+                vm.showCrew.value = true
+            }
+        } else if (leaveCrew()) {
+            detail = null; history = false
+            page = tab.legacyPage ?: 0
+        }
+    }
+    LaunchedEffect(crewSelected) { if (crewSelected) { detail = null; history = false } }
+    LaunchedEffect(data.live?.id) { if (data.live != null && !crewSelected) go(1) }
     val destination by vm.destination.collectAsState()
     var calendar by rememberSaveable { mutableStateOf(false) }
     var weight by rememberSaveable { mutableStateOf(false) }
@@ -440,25 +549,26 @@ fun GymScreen(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit) {
     }
     if (calendar) CalendarWeek(stats, vm) { calendar = false }
     if (weight) Weigh(data, vm) { weight = false }
-    BackHandler(page != 0 || detail != null) {
+    BackHandler(crewSelected || page != 0 || detail != null) {
         when {
+            crewSelected -> { if (crewCanLeave) leaveCrew() }
             detail != null -> if (detailOrigin == "today") go(0) else go(3)
             history -> history = false
             else -> go(0)
         }
     }
-    val training = page == 1 && data.live != null
+    val training = !crewSelected && page == 1 && data.live != null
     Scaffold(
         bottomBar = {
-            if (detail == null)
+            if (detail == null || crewSelected)
                 Surface(color = MaterialTheme.colorScheme.surface) {
                     Column(Modifier.navigationBarsPadding()) {
                         HorizontalDivider(color = Line)
-                        if (data.live != null && page !in 0..1) {
+                        if (data.live != null && (crewSelected || page !in 0..1)) {
                             Row(
                                 Modifier.fillMaxWidth()
                                     .background(Raised)
-                                    .clickable { go(1) }
+                                    .clickable(enabled = crewCanLeave) { go(1) }
                                     .padding(horizontal = 16.dp)
                                     .heightIn(min = 48.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -472,70 +582,7 @@ fun GymScreen(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit) {
                                 )
                             }
                         }
-                        Row(
-                            Modifier.fillMaxWidth().selectableGroup().padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.Top,
-                        ) {
-                            labels.forEachIndexed { i, name ->
-                                val active = i == page
-                                val tint = if (active) Accent else Muted
-                                Column(
-                                    Modifier.weight(if (i == 3) 1.3f else 1f)
-                                        .selectable(active, role = Role.Tab) {
-                                            detail = null
-                                            history = false
-                                            page = i
-                                        }
-                                        .heightIn(min = 56.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                                    Box(
-                                        Modifier.size(52.dp, 32.dp)
-                                            .background(
-                                                if (active) Raised else Color.Transparent,
-                                                RoundedCornerShape(14.dp),
-                                            )
-                                            .border(
-                                                if (active) 1.dp else 0.dp,
-                                                if (active) Accent else Color.Transparent,
-                                                RoundedCornerShape(14.dp),
-                                            ),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        when (i) {
-                                            0 -> Icon(Icons.Default.Home, null, tint = tint)
-                                            1 ->
-                                                Icon(
-                                                    painterResource(R.drawable.weight),
-                                                    null,
-                                                    tint = tint,
-                                                )
-                                            2 ->
-                                                Icon(
-                                                    painterResource(R.drawable.mark),
-                                                    null,
-                                                    tint = tint,
-                                                    modifier = Modifier.size(32.dp),
-                                                )
-                                            else ->
-                                                Icon(
-                                                    painterResource(R.drawable.trend),
-                                                    null,
-                                                    tint = tint,
-                                                )
-                                        }
-                                    }
-                                    Text(
-                                        name,
-                                        fontSize = 12.sp,
-                                        lineHeight = 15.sp,
-                                        fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Medium,
-                                        color = tint,
-                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                    )
-                                }
-                            }
-                        }
+                        GymBottomTabs(availableTabs, activeTab, crewCanLeave, ::selectTab)
                     }
                 }
         }
@@ -557,14 +604,12 @@ fun GymScreen(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit) {
                             tint = Accent,
                         )
                         Box(Modifier.weight(1f)) { Heading("GYM.OS", 19) }
-                        if (BuildConfig.CREW_URL.isNotBlank()) CrewAccess(stats, vm)
-
-                        IconButton({ settings = true }) {
+                        IconButton({ settings = true }, enabled = crewCanLeave) {
                             Icon(painterResource(R.drawable.sliders), "Einstellungen")
                         }
                     }
-                if (!training && page != 0) data.live?.let { Clock(it, vm, page == 1) { go(1) } }
-                key(page, detail, data.live?.id, history) {
+                if (!crewSelected && !training && page != 0) data.live?.let { Clock(it, vm, page == 1) { go(1) } }
+                key(activeTab, detail, data.live?.id, history) {
                     val session =
                         if (page == 1) data.live else stats.history.find { it.id == detail }
 
@@ -573,7 +618,8 @@ fun GymScreen(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit) {
                             .padding(top = 8.dp, bottom = 32.dp),
                         verticalArrangement = Arrangement.spacedBy(if (training) 8.dp else 12.dp),
                     ) {
-                        if (session != null)
+                        if (crewSelected) CrewScreen(stats, vm) { if (crewCanLeave) leaveCrew() }
+                        else if (session != null)
                             Workout(stats, session, vm, go,
                                 backFromDetail = { if (detailOrigin == "today") go(0) else go(3) },
                                 detailBackLabel = if (detailOrigin == "today") "Heute" else "Verlauf",

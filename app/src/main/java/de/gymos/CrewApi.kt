@@ -82,6 +82,17 @@ internal class CrewClient(
     private var clearPending = false
     private val mutable = MutableStateFlow(CrewState())
     val state = mutable.asStateFlow()
+    // One-time recovery code only in memory, separate from feed state or Bundle/persistent vault.
+    private val pendingRecovery = MutableStateFlow("")
+    val recoveryCode = pendingRecovery.asStateFlow()
+    fun acknowledgeRecovery() { pendingRecovery.value = "" }
+    fun mayLeave() = !mutable.value.busy && pendingRecovery.value.isBlank()
+    fun closeView(): Boolean {
+        if (!mayLeave()) return false
+        // Explicit navigation away: discard transient feed/preview but retain the authenticated session.
+        mutable.value = CrewState(localSession = session != null, sessionSaved = saved)
+        return true
+    }
     private var job: Job? = null
     private var generation = 0L
 
@@ -121,7 +132,7 @@ internal class CrewClient(
     // Called only when the user explicitly enters CREW (or taps retry), never at app startup.
     // A saved bearer does not establish a connection or grant media access until the server verifies it.
     fun open(checkCapabilities: Boolean = false) {
-        if (mutable.value.busy) return
+        if (mutable.value.busy || pendingRecovery.value.isNotBlank()) return
         if (clearPending) {
             mutable.value = CrewState(localSession = true,
                 error = "Lokaler Zugang konnte nicht vollständig entfernt werden. Bitte erneut lokal abmelden.")
@@ -183,6 +194,7 @@ internal class CrewClient(
         session = null
         saved = false
         clearPending = true
+        pendingRecovery.value = ""
         mutable.value = CrewState(busy = true)
         job = scope.launch {
             try {
@@ -232,7 +244,7 @@ internal class CrewClient(
     }
 
     fun run(op: String, body: JSONObject = JSONObject(), ok: (JSONObject) -> Unit = {}) {
-        if (mutable.value.busy) return
+        if (mutable.value.busy || pendingRecovery.value.isNotBlank()) return
         // Reject media locally before serialization or network access, independently of the UI.
         if (!mutable.value.allows(op, body)) {
             mutable.update { it.copy(error = if (crewRequiresMedia(op, body.opt("kind"), body.has("image"))) CREW_MEDIA_UNAVAILABLE else "Diese CREW-Funktion ist noch nicht freigegeben.", picture = null, expires = 0) }
@@ -296,6 +308,7 @@ internal class CrewClient(
                         if (result.has("recoveryCode")) put("recoveryCode", result.getString("recoveryCode"))
                         if (result.has("username")) put("username", result.getString("username"))
                     }
+                    pendingRecovery.value = safeResult.optString("recoveryCode").take(128)
                     ok(safeResult) // never give password or bearer to UI callback
                     val page = request(JSONObject().put("op", "feed"))
                     ensureActive()
@@ -316,6 +329,7 @@ internal class CrewClient(
                 } else if (op == "invite") {
                     mutable.update { it.copy(invitation = result.getString("code")) }
                 } else if (op != "export") {
+                    if (op == "username_claim") pendingRecovery.value = result.optString("recoveryCode").take(128)
                     if (op != "feed") ok(result)
                     val page = if (op == "feed") result else request(JSONObject().put("op", "feed"))
                     ensureActive()

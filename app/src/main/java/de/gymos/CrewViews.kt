@@ -36,16 +36,9 @@ import java.time.*
 import kotlinx.coroutines.*
 import org.json.JSONObject
 
-@Composable
-internal fun CrewAccess(a: Analysis, vm: GymViewModel) {
-    val open by vm.showCrew.collectAsState()
-    TextButton({ vm.showCrew.value = true }) { Text("CREW") }
-    if (open) CrewPanel(a, vm) { vm.showCrew.value = false }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
+internal fun CrewScreen(a: Analysis, vm: GymViewModel, close: () -> Unit) {
     val client = vm.crew
     val state by client.state.collectAsState()
     val c = LocalContext.current
@@ -54,7 +47,7 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var recoveryInput by remember { mutableStateOf("") }
-    var recoveryOutput by remember { mutableStateOf("") }
+    val recoveryOutput by client.recoveryCode.collectAsState()
     var authMode by remember { mutableStateOf("Anmelden") }
     var advancedBeta by remember { mutableStateOf(false) }
     var searchUsername by remember { mutableStateOf("") }
@@ -85,7 +78,9 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
             if (state.expires <= tick) client.clearPhoto()
         }
     }
-    Sheet("CREW", { if (recoveryOutput.isBlank() && !state.busy) close() }) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Title("CREW")
+        Hint("Dein privater Trainingskreis")
         if (state.busy) LinearProgressIndicator()
         if (state.error.isNotEmpty()) Hint(state.error)
         if (!state.connected) {
@@ -125,7 +120,7 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
                         if (op == "register") body.put("name", name.trim())
                         if (op == "recover_username") body.put("recoveryCode", recoveryInput.trim())
                         password = ""; recoveryInput = ""
-                        client.run(op, body) { result -> recoveryOutput = result.optString("recoveryCode") }
+                        client.run(op, body)
                     }
                 }
             } else {
@@ -146,11 +141,15 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
                 }
             }
             Action("Weiter offline") { if (recoveryOutput.isBlank() && !state.busy) close() }
-            return@Sheet
+            return@Column
         }
-        WrappedChoices(listOf("Momente", "Freunde", "Inbox", "Profil"), tab) { tab = it }
-        if (!state.mediaEnabled) Hint(CREW_MEDIA_UNAVAILABLE)
+        WrappedChoices(listOf("Momente", "Freunde", "Für dich", "Profil"), tab) { if (!state.busy && recoveryOutput.isBlank()) tab = it }
         val page = state.page
+        if (page == null) {
+            Hint("CREW konnte gerade nicht geladen werden. Dein Training läuft lokal weiter.")
+            if (!state.busy) Primary("Erneut versuchen") { client.open(checkCapabilities = true) }
+            return@Column
+        }
         val me = page?.optString("id")
         val posts = page?.list("posts").orEmpty().filter { it.getLong("expires") > tick }
         if (tab == "Profil") {
@@ -164,7 +163,7 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
                 Primary("Persönlichen Zugang sichern", validCrewUsername(username) && validCrewPassword(password) && !state.busy) {
                     val body = JSONObject().put("username", username).put("password", password)
                     password = ""
-                    client.run("username_claim", body) { recoveryOutput = it.optString("recoveryCode") }
+                    client.run("username_claim", body)
                 }
             }
             PushSettings(client)
@@ -196,6 +195,8 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
         } else if (tab == "Freunde") {
             if (state.usernameAccounts) {
                 Heading("Freunde finden", 22)
+                val incomingCount = page.list("incomingRequests").size
+                if (incomingCount > 0) Hint("$incomingCount offene Anfragen")
                 Hint("Suche nach dem genauen Benutzernamen. Erst wenn die andere Person deine Anfrage akzeptiert, seid ihr verbunden.")
                 Field("Benutzername", searchUsername) {
                     searchUsername = it.trim().lowercase(java.util.Locale.ROOT).take(24)
@@ -334,10 +335,18 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
         } else {
             val friends = page?.list("friends").orEmpty()
             if (tab == "Momente") {
-                if (friends.isEmpty()) Route("Freunde finden") { tab = "Freunde" }
-                else {
+                Heading("Momente", 24)
+                if (friends.isEmpty()) {
+                    Panel {
+                        Heading("Dein Feed wartet auf euch", 20)
+                        Hint("Finde Freunde über ihren Benutzernamen. Sobald ihr verbunden seid, erscheinen hier ausdrücklich mit dir geteilte Momente.")
+                        Primary("Freunde finden", !state.busy) { tab = "Freunde" }
+                    }
+                } else {
+                    Hint("${friends.size} Freunde · private Momente")
                     Primary("Moment teilen", !state.busy) { audienceOpen = true }
-                    Hint("Nur mit ausgewählten Freunden.")
+                    TextButton({ tab = "Freunde" }) { Text("Freunde verwalten") }
+                    Hint("Nur mit ausgewählten Freunden. ${if (!state.mediaEnabled) "Fotos sind noch nicht verfügbar." else ""}")
                 }
                 page?.optJSONObject("week")?.let { week ->
                     if (week.optInt("total") > 0 && tick < week.optLong("until")) {
@@ -352,10 +361,10 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
                 }
             }
             val shown = posts.filter {
-                (tab != "Inbox" || it.getString("author") != me) &&
+                (tab != "Für dich" || it.getString("author") != me) &&
                     (state.mediaEnabled || it.getString("kind") != "snap")
             }
-            if (shown.isEmpty() && !state.busy) Hint("Keine aktuellen Beiträge.")
+            if (shown.isEmpty() && !state.busy && (friends.isNotEmpty() || tab != "Momente")) Hint("Keine aktuellen Beiträge.")
             shown.forEach { p ->
                 val id = p.getString("id")
                 val own = p.getString("author") == me
@@ -365,12 +374,18 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
                     client.run(op, JSONObject().put("post", id).put("body", value))
                 }
                 Panel {
-                    Label(
-                        p.getString("name") +
-                            " · vor " +
-                            ((tick - p.getLong("created")) / 60).coerceAtLeast(0) +
-                            " Min."
-                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val author = p.getString("name")
+                        Surface(shape = androidx.compose.foundation.shape.CircleShape, color = Raised) {
+                            Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                                Text(author.trim().take(2).uppercase(java.util.Locale.ROOT), fontWeight = FontWeight.Bold, color = Accent)
+                            }
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Heading(author, 18)
+                            Hint("Vor ${((tick - p.getLong("created")) / 60).coerceAtLeast(0)} Min. · ${crewMomentLabel(kind)}")
+                        }
+                    }
                     if (kind == "snap" && state.mediaEnabled) {
                         // Photo-first, but the bytes are retrieved only when the member taps.
                         Surface(color = Raised, shape = rounded) {
@@ -437,7 +452,9 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
                                 )
                             }
                         }
-                        Confirm("Melden", "Beitrag zur Prüfung melden?") {
+                        var showMore by remember(id) { mutableStateOf(false) }
+                        TextButton({ showMore = !showMore }) { Text(if (showMore) "Weniger" else "Weitere Optionen") }
+                        if (showMore) Confirm("Melden", "Beitrag zur Prüfung melden?") {
                             act("report", "Unangemessener Beitrag")
                         }
                     }
@@ -448,7 +465,7 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
                     client.run("feed", JSONObject().put("before", posts.last().getLong("cursor")))
                 }
         }
-        if (!state.busy && tab != "Profil") Action("Aktualisieren") { client.run("feed") }
+        if (!state.busy && tab != "Profil") Action("Neueste Beiträge aktualisieren") { client.run("feed") }
     }
     if (recoveryOutput.isNotBlank()) {
         AlertDialog(onDismissRequest = {}, title = { Text("Wiederherstellungscode sichern") }, text = {
@@ -456,7 +473,7 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
                 Text("Bewahre diesen einmaligen Code sicher auf. Ohne Passwort und Code kann dein Konto nicht wiederhergestellt werden.")
                 androidx.compose.foundation.text.selection.SelectionContainer { Text(recoveryOutput, fontWeight = FontWeight.Bold) }
             }
-        }, confirmButton = { TextButton({ recoveryOutput = "" }) { Text("Sicher gespeichert") } })
+        }, confirmButton = { TextButton({ client.acknowledgeRecovery() }) { Text("Sicher gespeichert") } })
     }
     if (audienceOpen && state.connected) {
         AudiencePicker(state.page, { audienceOpen = false }, allowGroups = !state.usernameAccounts) { audience ->
@@ -473,6 +490,16 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
                 Image(img.asImageBitmap(), "Geteiltes Foto", Modifier.fillMaxWidth())
             }
         }
+}
+
+internal fun crewMomentLabel(kind: String): String = when (kind) {
+    "card", "pr" -> "Training"
+    "push" -> "Motivation"
+    "challenge" -> "Ziel"
+    "plan" -> "Trainingsplan"
+    "date" -> "Termin"
+    "snap" -> "Foto"
+    else -> "Moment"
 }
 
 @Composable
