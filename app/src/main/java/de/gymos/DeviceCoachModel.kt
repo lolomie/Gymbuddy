@@ -8,13 +8,13 @@ import java.util.Locale
 /** Public, fixed, Apache-2.0 model. No prompt or personal data ever enters a download URL. */
 internal object DeviceCoachArtifact {
     const val NAME = "Qwen3-0.6B.litertlm"
-    const val BYTES = 613_722_264L
-    const val SHA256 = "c5f39b4191926786c3e6668b62af4d6eb15248dfc7a5348252a9b406f33f2108"
-    const val URL = "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/e6687177e00897731e7716267eebd4eba0dde7c2/Qwen3-0.6B.litertlm"
+    const val BYTES = 614_236_160L
+    const val SHA256 = "555579ff2f4fd13379abe69c1c3ab5200f7338bc92471557f1d6614a6e5ab0b4"
+    const val URL = "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/3adacb36657dbe0119addf143782ed973c680716/Qwen3-0.6B.litertlm"
     const val DIRECTORY = "local-coach"
     const val STORE_NAME = "qwen3-0.6b.litertlm"
     const val MIN_TOTAL_RAM = 5L * 1024 * 1024 * 1024
-    const val MIN_AVAILABLE_RAM = 2_500L * 1024 * 1024
+    const val MIN_AVAILABLE_RAM = 3L * 1024 * 1024 * 1024
     const val STORAGE_RESERVE = 128L * 1024 * 1024
     const val MAX_PROMPT_CHARS = 2_000
 }

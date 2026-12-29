@@ -68,6 +68,13 @@ jobs:
           ref: work
           persist-credentials: false
 
+      - name: Java 21 für optionale Geräte-KI einrichten
+        if: inputs.local_ai_runtime
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
       - name: Java 17 einrichten
         uses: actions/setup-java@v5
         with:

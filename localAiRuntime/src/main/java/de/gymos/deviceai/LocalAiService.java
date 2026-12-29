@@ -17,7 +17,6 @@ import com.google.ai.edge.litertlm.EngineConfig;
 import com.google.ai.edge.litertlm.MessageCallback;
 import com.google.ai.edge.litertlm.LogSeverity;
 import com.google.ai.edge.litertlm.SamplerConfig;
-import com.google.ai.edge.litertlm.ThinkingConfig;
 import java.io.File;
 import java.io.FileInputStream;
 import java.security.MessageDigest;
@@ -32,8 +31,8 @@ import java.util.concurrent.atomic.AtomicReference;
 /** Private runtime process: native crash/OOM does not take down the training app. */
 public final class LocalAiService extends Service {
     private static final int GENERATE = 100, CANCEL = 101, RESULT = 102;
-    private static final long MODEL_BYTES = 613722264L;
-    private static final String MODEL_SHA256 = "c5f39b4191926786c3e6668b62af4d6eb15248dfc7a5348252a9b406f33f2108";
+    private static final long MODEL_BYTES = 614236160L;
+    private static final String MODEL_SHA256 = "555579ff2f4fd13379abe69c1c3ab5200f7338bc92471557f1d6614a6e5ab0b4";
     private static final int MAX_PROMPT = 2000, MAX_OUTPUT = 700;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final AtomicReference<AtomicBoolean> active = new AtomicReference<>();
@@ -127,7 +126,7 @@ public final class LocalAiService extends Service {
         // CPU is the conservative portable default; no vendor GPU libraries or network required.
         File cache = new File(getCacheDir(), "local-ai-runtime");
         if (!cache.isDirectory() && !cache.mkdirs()) return null;
-        Engine engine = new Engine(new EngineConfig(model.getAbsolutePath(), new Backend.CPU(3, null),
+        Engine engine = new Engine(new EngineConfig(model.getAbsolutePath(), new Backend.CPU(3),
                 null, null, 2048, null, cache.getAbsolutePath()));
         boolean initialized = false, callbackPending = false;
         Conversation conversation = null;
@@ -137,13 +136,16 @@ public final class LocalAiService extends Service {
             if (cancelled.get()) return null;
             ConversationConfig config = new ConversationConfig(null, Collections.emptyList(),
                     Collections.emptyList(), new SamplerConfig(20, 0.9, 0.25, 0), false,
-                    null, Collections.emptyMap(), null, false, 192, new ThinkingConfig(false, -1));
+                    null, Collections.emptyMap(), null);
             conversation = engine.createConversation(config);
             StringBuilder output = new StringBuilder();
             AtomicBoolean bad = new AtomicBoolean(false);
             CountDownLatch done = new CountDownLatch(1);
             callbackPending = true;
-            conversation.sendMessageAsync(prompt, new MessageCallback() {
+            // Qwen3's documented non-thinking soft switch. Bound total engine
+            // context, streamed characters and elapsed time because v0.13.1 has no
+            // separate ThinkingConfig or maxOutputToken setting.
+            conversation.sendMessageAsync(prompt + "\n/no_think", new MessageCallback() {
                 @Override public void onMessage(com.google.ai.edge.litertlm.Message message) {
                     synchronized (output) {
                         if (bad.get() || cancelled.get()) return;
@@ -155,7 +157,7 @@ public final class LocalAiService extends Service {
                 }
                 @Override public void onDone() { done.countDown(); }
                 @Override public void onError(Throwable error) { bad.set(true); done.countDown(); }
-            });
+            }, Collections.emptyMap());
             long deadline = android.os.SystemClock.elapsedRealtime() + 30_000L;
             while (!done.await(100, TimeUnit.MILLISECONDS)) {
                 if (cancelled.get() || bad.get() || android.os.SystemClock.elapsedRealtime() >= deadline) {
@@ -177,6 +179,10 @@ public final class LocalAiService extends Service {
             if (!callbackPending) {
                 try { if (conversation != null) conversation.close(); }
                 finally { if (initialized) engine.close(); }
+            } else if (isDedicatedProcess()) {
+                // A failed native async start/finish leaves callback ownership uncertain.
+                // Discard only the private child process instead of closing live native state.
+                android.os.Process.killProcess(android.os.Process.myPid());
             }
         }
     }

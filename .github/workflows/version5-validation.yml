@@ -93,7 +93,9 @@ jobs:
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: |
+            21
+            17
       - uses: android-actions/setup-android@v4.0.4
         with:
           packages: 'platform-tools platforms;android-36 build-tools;35.0.0'
@@ -101,6 +103,19 @@ jobs:
       - name: Optional offline device AI compile and test (no model, no network permission)
         run: |
           ./gradlew --no-daemon -PlocalAiRuntime=true testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
+          python3 - <<'PYJAVA'
+          import io, pathlib, struct, zipfile
+          root = pathlib.Path.home() / ".gradle/caches/modules-2/files-2.1/com.google.ai.edge.litertlm/litertlm-android/0.13.1"
+          aars = list(root.rglob("litertlm-android-0.13.1.aar"))
+          assert aars, "Missing resolved pinned AAR"
+          for aar in aars:
+              with zipfile.ZipFile(aar) as archive:
+                  with zipfile.ZipFile(io.BytesIO(archive.read("classes.jar"))) as classes:
+                      data = classes.read("com/google/ai/edge/litertlm/Engine.class")
+                      magic, minor, major = struct.unpack(">IHH", data[:8])
+                      assert magic == 0xCAFEBABE and major <= 65, f"Unexpected Engine class major {major}"
+                      print(f"Verified published LiteRT-LM 0.13.1 Engine class major {major}")
+          PYJAVA
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify app/build/outputs/apk/debug/app-debug.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump xmltree app/build/outputs/apk/debug/app-debug.apk AndroidManifest.xml | tee /tmp/local-ai-manifest
           grep -F 'de.gymos.deviceai.LocalAiService' /tmp/local-ai-manifest
