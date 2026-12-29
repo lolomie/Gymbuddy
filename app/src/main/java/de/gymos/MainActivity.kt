@@ -105,6 +105,19 @@ class GymViewModel @Inject constructor(val store: Store) : ViewModel() {
             .catch { message.value = "Datenbank konnte nicht geladen werden." }
             .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    internal val appearanceAccentId = store.context.preferences.data
+        .map { accentPalette(it[accentKey]).id }
+        .catch { if (it is CancellationException) throw it; emit("lime") }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "lime")
+
+    internal fun selectAccent(id: String) {
+        if (!canApplyAccent(id, BuildConfig.APPEARANCE_PREVIEW)) return
+        runAction { context.preferences.edit { prefs ->
+            if (id == "lime") prefs.remove(accentKey) else prefs[accentKey] = id
+        } }
+    }
+
     internal val cloudCoachBeta by lazy { CloudCoachBeta(store.context) }
     internal val cloudConversation by lazy {
         CloudCoachBeta(EncryptedCloudCoachBetaStorage(store.context, "conversation-v2", CONVERSATION_V2),
@@ -531,7 +544,8 @@ class MainActivity : ComponentActivity() {
                 controller.isAppearanceLightNavigationBars = light
             }
             val message by vm.message.collectAsStateWithLifecycle()
-            GymTheme(light) {
+            val accentId by vm.appearanceAccentId.collectAsStateWithLifecycle()
+            GymTheme(light, effectiveAccentId(accentId, BuildConfig.APPEARANCE_PREVIEW)) {
                 data?.let {
                     CompositionLocalProvider(LocalMotion provides it.options.animation) {
                         GymScreen(it, vm) { backupFile.launch(backupName()) }

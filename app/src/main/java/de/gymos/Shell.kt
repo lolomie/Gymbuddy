@@ -47,26 +47,27 @@ val coachShape = rounded
 val weekdays = listOf("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
 
 @Composable
-fun GymTheme(light: Boolean, content: @Composable () -> Unit) {
+fun GymTheme(light: Boolean, accentId: String = "lime", content: @Composable () -> Unit) {
+    val palette = accentPalette(accentId)
     val surface = if (light) Color.White else Color(0xFF1C221C)
     val raised = if (light) Color(0xFFE6EDDD) else Color(0xFF263025)
     val background = if (light) Color(0xFFF5F7F1) else Ink
     val fg = if (light) Color(0xFF162012) else White
     val muted = if (light) Color(0xFF4F5D4D) else Color(0xFFB5BFB4)
-    val accent = if (light) Color(0xFF3B5C09) else Lime
+    val accent = if (light) palette.deepColor else palette.brightColor
     val line = if (light) Color(0xFFD3DCCE) else Color(0xFF354035)
     val colors =
         (if (light) lightColorScheme() else darkColorScheme()).copy(
             primary = accent,
-            onPrimary = if (light) Color.White else OnLime,
-            primaryContainer = Lime,
-            onPrimaryContainer = OnLime,
+            onPrimary = if (light) Color.White else palette.onBrightColor,
+            primaryContainer = palette.brightColor,
+            onPrimaryContainer = palette.onBrightColor,
             secondary = accent,
-            onSecondary = if (light) Color.White else OnLime,
+            onSecondary = if (light) Color.White else palette.onBrightColor,
             secondaryContainer = raised,
             onSecondaryContainer = fg,
             tertiary = accent,
-            onTertiary = if (light) Color.White else OnLime,
+            onTertiary = if (light) Color.White else palette.onBrightColor,
             surface = surface,
             onSurface = fg,
             background = background,
@@ -90,23 +91,25 @@ fun GymTheme(light: Boolean, content: @Composable () -> Unit) {
             lineHeight = 24.sp,
             letterSpacing = 0.sp,
         )
-    MaterialTheme(
-        colorScheme = colors,
-        typography =
-            Typography(
-                bodyLarge = body,
-                bodyMedium = body.copy(fontSize = 15.sp, lineHeight = 22.sp),
-                labelLarge = body.copy(fontWeight = FontWeight.Bold),
-            ),
-        shapes =
-            Shapes(
-                small = RoundedCornerShape(12.dp),
-                medium = RoundedCornerShape(16.dp),
-                large = rounded,
-                extraLarge = coachShape,
-            ),
-        content = content,
-    )
+    CompositionLocalProvider(LocalGymAccent provides palette) {
+        MaterialTheme(
+            colorScheme = colors,
+            typography =
+                Typography(
+                    bodyLarge = body,
+                    bodyMedium = body.copy(fontSize = 15.sp, lineHeight = 22.sp),
+                    labelLarge = body.copy(fontWeight = FontWeight.Bold),
+                ),
+            shapes =
+                Shapes(
+                    small = RoundedCornerShape(12.dp),
+                    medium = RoundedCornerShape(16.dp),
+                    large = rounded,
+                    extraLarge = coachShape,
+                ),
+            content = content,
+        )
+    }
 }
 
 @Composable

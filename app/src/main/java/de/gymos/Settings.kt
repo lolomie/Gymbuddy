@@ -158,9 +158,12 @@ fun Settings(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit, close: 
         CoachSource.OFFLINE -> "Offline-Coach"
     }
     val conversationStatus by vm.cloudConversation.status.collectAsState()
+    val savedAccentId by vm.appearanceAccentId.collectAsState()
+    val selectedAccentId = effectiveAccentId(savedAccentId, BuildConfig.APPEARANCE_PREVIEW)
     val coachChildren = setOf("Geräte-KI", "Cloud-KI", "Persönlicher Entwicklertest", "Motivation", "Cloud-Gespräch")
     fun backSection() {
         if (section in coachChildren) section = "Coach & Motivation"
+        else if (section == "Akzentfarben") section = "Darstellung"
         else if (section.isNotBlank()) section = "" else close()
     }
     var goals by remember { mutableStateOf(false) }
@@ -202,6 +205,7 @@ fun Settings(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit, close: 
                                 }
                             }
                         }
+                        Route("Akzentfarben", if (BuildConfig.APPEARANCE_PREVIEW) accentPalette(selectedAccentId).label else "Designvorschau") { section = "Akzentfarben" }
                         Toggle("Haptisches Feedback", data.options.haptic) { on ->
                             vm.runAction { changeOptions { it.copy(haptic = on) } }
                         }
@@ -213,6 +217,7 @@ fun Settings(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit, close: 
                             vm.runAction { changeOptions { it.copy(animation = on) } }
                         }
             }
+            "Akzentfarben" -> AccentPalettePicker(selectedAccentId, BuildConfig.APPEARANCE_PREVIEW, vm::selectAccent)
             "Coach & Motivation" -> {
                 Hint(coachSummary)
                 Route("Geräte-KI", when {
@@ -368,6 +373,7 @@ fun Settings(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit, close: 
                                 vm.runAction(close) {
                                     vm.resetAllCoachData()
                                     restore(Snapshot(exercises = catalog))
+                                    context.preferences.edit { it.remove(accentKey) }
                                 }
                             }
                         }

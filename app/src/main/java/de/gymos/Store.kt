@@ -14,6 +14,8 @@ import kotlinx.serialization.json.*
 
 val Context.preferences by preferencesDataStore("appearance")
 val lightKey = booleanPreferencesKey("light")
+// Device-local appearance preference, independent of portable backup or Premium rights.
+internal val accentKey = stringPreferencesKey("accentPaletteId")
 
 data class DayDraft(val day: WorkoutPlanDay, val items: List<WorkoutPlanExercise>)
 

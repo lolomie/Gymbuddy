@@ -284,7 +284,7 @@ fun MusicButton(data: Snapshot, vm: GymViewModel) {
         Icon(
             androidx.compose.ui.res.painterResource(R.drawable.music),
             "Trainingsmusik",
-            tint = Lime,
+            tint = LocalGymAccent.current.brightColor,
         )
     }
     if (open) MusicHub(data, vm) { open = false }

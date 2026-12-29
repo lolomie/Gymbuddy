@@ -11,6 +11,7 @@ plugins {
 }
 
 val withLocalAi = providers.gradleProperty("localAiRuntime").orNull == "true"
+val withAppearancePreview = providers.gradleProperty("appearancePreview").orNull == "true"
 val crewUrl = providers.gradleProperty("crewUrl").orNull.orEmpty()
 require(crewUrl.isEmpty() || crewUrl.matches(Regex("https://[a-zA-Z0-9.-]+(:[0-9]+)?/v1")))
 val withPush = providers.gradleProperty("crewPush").orNull=="true"
@@ -53,10 +54,12 @@ android {
         getByName("debug") {
             buildConfigField("String", "CREW_URL", javaString(crewUrl))
             buildConfigField("String", "COACH_URL", javaString(coachUrl))
+            buildConfigField("boolean", "APPEARANCE_PREVIEW", withAppearancePreview.toString())
         }
         getByName("release") {
             buildConfigField("String", "CREW_URL", javaString(""))
             buildConfigField("String", "COACH_URL", javaString(""))
+            buildConfigField("boolean", "APPEARANCE_PREVIEW", "false")
         }
     }
     namespace = "de.gymos"
@@ -66,7 +69,7 @@ android {
         buildConfigField("boolean", "LOCAL_AI_RUNTIME", withLocalAi.toString())
         minSdk = 26
         targetSdk = 35
-        versionCode = 20
+        versionCode = 21
         versionName = "5.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

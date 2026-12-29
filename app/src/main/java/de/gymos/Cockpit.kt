@@ -38,12 +38,12 @@ fun CoachFace(
 ) {
     val beast = persona == "Beast"
     val strategist = persona == "Strategist"
-    // One deliberately light mission card in the graphite interface. The Beast accent is
-    // restrained dark rust on lime (readable even in the light theme), not a new theme.
-    val heroAccent = if (beast) Color(0xFF842C12) else OnLimeSoft
+    // Original rust accent remains unique to the Lime theme.
+    val palette = LocalGymAccent.current
+    val heroAccent = if (beast && palette.id == "lime") Color(0xFF842C12) else palette.softOnBrightColor
     val titleFont = if (beast) "sans-serif-condensed" else "sans-serif"
     val titleSize = if (beast) 34 else if (strategist) 30 else 28
-    Surface(Modifier.fillMaxWidth(), color = Lime, contentColor = OnLime, shape = coachShape) {
+    Surface(Modifier.fillMaxWidth(), color = palette.brightColor, contentColor = palette.onBrightColor, shape = coachShape) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(grid)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
@@ -53,7 +53,7 @@ fun CoachFace(
                     Icon(
                         painterResource(R.drawable.mark),
                         null,
-                        tint = Lime,
+                        tint = palette.brightColor,
                         modifier = Modifier.size(26.dp),
                     )
                 }
@@ -61,7 +61,7 @@ fun CoachFace(
                 Column(Modifier.weight(1f)) {
                     Text(
                         "DEIN COACH",
-                        color = OnLimeSoft,
+                        color = palette.softOnBrightColor,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp,
                         letterSpacing = 1.2.sp,
@@ -86,7 +86,7 @@ fun CoachFace(
             if (strategist && metric != null) {
                 Text(
                     metric,
-                    color = OnLime,
+                    color = palette.onBrightColor,
                     fontWeight = FontWeight.Black,
                     fontSize = 30.sp,
                     lineHeight = 34.sp,
@@ -100,7 +100,7 @@ fun CoachFace(
                         android.graphics.Typeface.create(titleFont, android.graphics.Typeface.BOLD)
                     )
                 ),
-                color = OnLime,
+                color = palette.onBrightColor,
                 fontWeight = if (beast || strategist) FontWeight.Black else FontWeight.Bold,
                 fontSize = titleSize.sp,
                 lineHeight = (titleSize + 4).sp,
@@ -109,7 +109,7 @@ fun CoachFace(
             )
             Text(
                 message,
-                color = OnLimeSoft,
+                color = palette.softOnBrightColor,
                 fontSize = 16.sp,
                 lineHeight = 24.sp,
                 fontWeight = if (beast) FontWeight.Medium else FontWeight.Normal,
@@ -117,7 +117,7 @@ fun CoachFace(
             if (!strategist && metric != null)
                 Text(
                     metric,
-                    color = OnLime,
+                    color = palette.onBrightColor,
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 18.sp,
                     lineHeight = 24.sp,
@@ -127,7 +127,7 @@ fun CoachFace(
                     click,
                     Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     shape = rounded,
-                    colors = ButtonDefaults.buttonColors(containerColor = Ink, contentColor = Lime),
+                    colors = ButtonDefaults.buttonColors(containerColor = Ink, contentColor = palette.brightColor),
                 ) { Text(button, fontWeight = FontWeight.Bold) }
         }
     }
