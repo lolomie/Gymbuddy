@@ -28,7 +28,7 @@ class OnlineKnowledgeDeviceTest {
         compose.onNodeWithText("Online nachfragen").assertIsNotEnabled()
         press("Thema auswählen ▾")
         compose.onNodeWithText(OnlineKnowledgeTopic.RIR.editorial.label).performClick()
-        compose.onNodeWithText("Geprüftes Offline-Wissen").assertExists()
+        compose.onNodeWithText("Geprüftes Offline-Wissen", ignoreCase = true).assertExists()
         compose.onNodeWithText("Online nachfragen").assertIsNotEnabled()
         assertEquals(0, calls.get())
         press("Online-Anfrage erlauben")
@@ -36,10 +36,17 @@ class OnlineKnowledgeDeviceTest {
         press("Online nachfragen")
         compose.waitUntil(10_000) { calls.get() == 1 }
         compose.onNodeWithText("Online-Kontingent erreicht. Offline-Wissen bleibt verfügbar.").assertExists()
-        compose.onNodeWithText(OnlineKnowledgeTopic.RIR.editorial.answer).assertExists()
+        compose.onNodeWithText(OnlineKnowledgeTopic.RIR.editorial.answer).performScrollTo().assertIsDisplayed()
+        press("Quellen ansehen · 1")
+        val source = CoachEvidenceRegistry.resolve(OnlineKnowledgeTopic.RIR.editorial.sourceIds).single()
+        compose.onNodeWithText(source.title).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Originalquelle öffnen").performScrollTo().assertIsDisplayed()
+        press("Quellen schließen")
+        compose.waitForIdle()
+        assertEquals(1, calls.get()) // No automatic retry during quota fallback or source disclosure.
         press("Online nachfragen")
         compose.waitUntil(10_000) { calls.get() == 2 }
-        compose.onNodeWithText("Online-KI · nicht einzeln quellengeprüft").assertExists()
+        compose.onNodeWithText("Online-KI · nicht einzeln quellengeprüft", ignoreCase = true).assertExists()
         compose.onNodeWithText("Synthetische Online-Erklärung.").assertExists()
         press("Online-Anfrage erlauben")
         compose.onNodeWithText("Synthetische Online-Erklärung.").assertDoesNotExist()
