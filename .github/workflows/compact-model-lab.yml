@@ -1,4 +1,4 @@
-name: Compact model lab 0.13.1 (synthetic)
+name: Compact model lab 0.13.1 (grounded follow-up)
 on:
   push:
     branches:
@@ -44,18 +44,14 @@ jobs:
           assert len(os.sched_getaffinity(0)) == 2, "CPU isolation failed"
           assert version("litert-lm-api") == "0.13.1"
 
+          # No /no_think suffix: the compact artifact already includes a no-think template.
           tasks = {
-              "greeting": "Begrüße den Nutzer natürlich und frage kurz, was er über Krafttraining wissen möchte.",
-              "rir": "Erkläre allgemein und verständlich das Krafttrainingsthema: Wiederholungen in Reserve (RIR).",
-              "cardio": "Erkläre allgemein und verständlich das Krafttrainingsthema: Ausdauertraining.",
+              "greeting": "Begrüße einen Sportler freundlich auf Deutsch und frage, was er über Krafttraining wissen möchte. Ein kurzer Satz.",
+              "rir": "Formuliere diesen Fakt in einem kurzen deutschen Satz, ohne neue Fakten zu erfinden: RIR schätzt, wie viele saubere Wiederholungen am Satzende noch möglich wären.",
+              "cardio": "Formuliere diese Fakten in höchstens zwei kurzen deutschen Sätzen, ohne neue Fakten zu erfinden: Ausdauertraining wie Gehen und Radfahren unterstützt die allgemeine Fitness. Kraft- und Ausdauertraining ergänzen einander.",
           }
           case = sys.argv[1]
-          suffix = "\n/no_think"
-          prompt = (
-              "Du bist ein kurzer, freundlicher Krafttrainings-Coach. Antworte auf Deutsch in höchstens zwei kurzen Sätzen. "
-              "Keine erfundenen persönlichen Informationen, keine Diagnosen, keine Diät oder konkrete Lastangaben, keine Links, keine Zahlen. "
-              "Antworte nur auf diese allgemeine Aufgabe: " + tasks[case] + suffix
-          )
+          prompt = tasks[case]
           print(json.dumps({"case": case, "runtime": version("litert-lm-api"), "stage": "import"}, ensure_ascii=False), flush=True)
           from litert_lm.engine import Engine
           from litert_lm.interfaces import Backend, SamplerConfig
