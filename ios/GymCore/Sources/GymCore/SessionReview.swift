@@ -42,6 +42,27 @@ public struct SessionProjection: Equatable, Sendable {
     public let upperTotalReps: Int
 }
 
+/// A structured, localizable explanation; never a fake forecast or an instruction to increase load.
+public enum ProjectionUnavailableReason: Equatable, Sendable {
+    case noRegularSets
+    case incompleteUniformRegularSets
+    case positiveReserveRequired
+    case latestOutsideTarget
+    case targetAlreadyReached
+    case consecutiveComparableAttempts(count: Int, required: Int)
+    case unstableRepetitionTrend
+    case possibleSymptoms
+    case lowEnergy
+    case unsupportedExercise
+}
+
+private enum ProjectionAssessment {
+    case available(SessionProjection)
+    case unavailable(ProjectionUnavailableReason)
+    var projection: SessionProjection? { if case .available(let value) = self { return value }; return nil }
+    var reason: ProjectionUnavailableReason? { if case .unavailable(let value) = self { return value }; return nil }
+}
+
 public struct SessionExerciseReview: Equatable, Sendable {
     public let exerciseID: String
     public let moveIDs: [String]
@@ -51,6 +72,7 @@ public struct SessionExerciseReview: Equatable, Sendable {
     public let priorSessionID: String?
     public let comparableRepetitionDelta: Int?
     public let projection: SessionProjection?
+    public let projectionReason: ProjectionUnavailableReason?
 }
 
 public struct CompletedSessionReview: Equatable, Sendable {
@@ -58,6 +80,11 @@ public struct CompletedSessionReview: Equatable, Sendable {
     public let confirmedWorkingSets: Int
     public let workingRepetitions: Int
     public let workingVolumeKg: Double
+    /// Separate total of all completed sessions on the selected session's local day, not comparative evidence.
+    public let completedDaySessionIDs: [String]
+    public let completedDayVolumeKg: Double
+    public let projectionReason: ProjectionUnavailableReason?
+    public let projectionReasonExerciseID: String?
     public let positives: [SessionReviewPositive]
     public let limitations: [SessionReviewLimitation]
     public let recommendation: SessionReviewRecommendation
@@ -99,27 +126,34 @@ private func comparable(_ prior: ReviewAttempt, _ current: ReviewAttempt, _ cale
     return true
 }
 
-private func projection(_ attempts: [ReviewAttempt], exerciseID: String, calendar: Calendar) -> SessionProjection? {
+private func assessProjection(_ attempts: [ReviewAttempt], exerciseID: String, calendar: Calendar) -> ProjectionAssessment {
     let rows = Array(attempts.suffix(4))
-    guard rows.count == 4, let last = rows.last, let load = last.load, load.isFinite, load > 0 else { return nil }
-    guard rows.allSatisfy({ r in
-        r.complete && r.load == load && r.target == last.target && r.reserve == last.reserve &&
-        r.reserve.allSatisfy { ($0 ?? 0) > 0 } &&
-        r.repetitions.allSatisfy { (r.target.low...r.target.high).contains($0) }
-    }), !last.repetitions.allSatisfy({ $0 >= last.target.high }),
-    zip(rows, rows.dropFirst()).allSatisfy({ pair in
-        guard let gap = gapDays(pair.0.session, pair.1.session, calendar) else { return false }
-        return (1...21).contains(gap)
-    }) else { return nil }
+    guard let last = rows.last, let load = last.load else { return .unavailable(.noRegularSets) }
+    guard load.isFinite, load > 0, last.complete else { return .unavailable(.incompleteUniformRegularSets) }
+    guard last.reserve.allSatisfy({ ($0 ?? 0) > 0 }) else { return .unavailable(.positiveReserveRequired) }
+    guard last.repetitions.allSatisfy({ (last.target.low...last.target.high).contains($0) }) else { return .unavailable(.latestOutsideTarget) }
+    guard !last.repetitions.allSatisfy({ $0 >= last.target.high }) else { return .unavailable(.targetAlreadyReached) }
+    func matches(_ row: ReviewAttempt) -> Bool {
+        row.complete && row.load == load && row.target == last.target && row.reserve == last.reserve &&
+            row.reserve.allSatisfy { ($0 ?? 0) > 0 } && row.repetitions.allSatisfy { (row.target.low...row.target.high).contains($0) }
+    }
+    var count = 1
+    var newer = last
+    for older in rows.dropLast().reversed() {
+        guard matches(older), let gap = gapDays(older.session, newer.session, calendar), (1...21).contains(gap) else { break }
+        count += 1
+        newer = older
+    }
+    guard count == 4 else { return .unavailable(.consecutiveComparableAttempts(count: count, required: 4)) }
     let totals = rows.map { $0.repetitions.reduce(0, +) }
     let changes = zip(totals, totals.dropFirst()).map { $0.1 - $0.0 }
     guard !changes.contains(where: { abs($0) > 2 }),
-          !(changes.contains(where: { $0 < 0 }) && changes.contains(where: { $0 > 0 })) else { return nil }
+          !(changes.contains(where: { $0 < 0 }) && changes.contains(where: { $0 > 0 })) else { return .unavailable(.unstableRepetitionTrend) }
     let baseline = last.repetitions.reduce(0, +)
     let lower = max(last.target.count * last.target.low, baseline + min(0, changes.min() ?? 0))
     let upper = min(last.target.count * last.target.high, baseline + max(0, changes.max() ?? 0))
-    return SessionProjection(exerciseID: exerciseID, sessionIDs: rows.map { $0.session.id }, loadKg: load,
-                             lastTotalReps: baseline, lowerTotalReps: lower, upperTotalReps: upper)
+    return .available(SessionProjection(exerciseID: exerciseID, sessionIDs: rows.map { $0.session.id }, loadKg: load,
+                                         lastTotalReps: baseline, lowerTotalReps: lower, upperTotalReps: upper))
 }
 
 public extension GymSnapshot {
@@ -160,13 +194,15 @@ public extension GymSnapshot {
             let prior = priorAttempts.last.flatMap { p in current.flatMap { c in comparable(p, c, calendar) ? p : nil } }
             let delta = prior.flatMap { p in current.map { $0.repetitions.reduce(0, +) - p.repetitions.reduce(0, +) } }
             let gear = exercise(id)?.gear
-            let estimated = current.flatMap { attempted in
-                guard !concern, !context.lowEnergy, let gear, !["Körpergewicht", "Unterstützt"].contains(gear) else { return nil as SessionProjection? }
-                return projection(priorAttempts + [attempted], exerciseID: id, calendar: calendar)
-            }
+            let assessment: ProjectionAssessment
+            if concern { assessment = .unavailable(.possibleSymptoms) }
+            else if context.lowEnergy { assessment = .unavailable(.lowEnergy) }
+            else if gear == nil || ["Körpergewicht", "Unterstützt"].contains(gear ?? "") { assessment = .unavailable(.unsupportedExercise) }
+            else if let current { assessment = assessProjection(priorAttempts + [current], exerciseID: id, calendar: calendar) }
+            else { assessment = .unavailable(.noRegularSets) }
             details.append(SessionExerciseReview(exerciseID: id, moveIDs: matching.map(\.id), confirmedSets: rows,
                                                  workingVolumeKg: GymMetrics.volume(rows), priorSessionID: prior?.session.id,
-                                                 comparableRepetitionDelta: delta, projection: estimated))
+                                                 comparableRepetitionDelta: delta, projection: assessment.projection, projectionReason: assessment.reason))
         }
         let repetitions = working.reduce(0) { $0 + $1.reps }
         var positives: [SessionReviewPositive] = []
@@ -197,8 +233,18 @@ public extension GymSnapshot {
         else if let safer { recommendation = .checkTechniqueAndHoldOrReduce(exerciseID: safer.exerciseID) }
         else if unknownReserve > 0 { recommendation = .recordReserveBeforeIncreasingLoad }
         else { recommendation = .repeatComparableEffort(exerciseID: details.first(where: { $0.projection != nil })?.exerciseID ?? details.first?.exerciseID) }
+        let daySessions = history.filter { calendar.isDate(sessionDate($0, calendar), inSameDayAs: sessionDate(session, calendar)) }
+        let dayVolume = daySessions.reduce(0.0) { $0 + GymMetrics.completedSessionVolume(self, sessionID: $1.id) }
+        let hasProjection = details.contains { $0.projection != nil }
+        let reasonRow = details.first { row in
+            guard let gear = exercise(row.exerciseID)?.gear else { return false }
+            return !["Körpergewicht", "Unterstützt"].contains(gear)
+        } ?? details.first
+        let reason: ProjectionUnavailableReason? = hasProjection ? nil : (concern ? .possibleSymptoms : (context.lowEnergy ? .lowEnergy : (reasonRow?.projectionReason ?? .noRegularSets)))
+        let reasonExercise = hasProjection || concern || context.lowEnergy ? nil : reasonRow?.exerciseID
         return CompletedSessionReview(sessionID: sessionID, confirmedWorkingSets: working.count, workingRepetitions: repetitions,
-                                      workingVolumeKg: GymMetrics.volume(working), positives: positives, limitations: limits,
-                                      recommendation: recommendation, exercises: details)
+                                      workingVolumeKg: GymMetrics.volume(working), completedDaySessionIDs: daySessions.map(\.id),
+                                      completedDayVolumeKg: dayVolume, projectionReason: reason, projectionReasonExerciseID: reasonExercise,
+                                      positives: positives, limitations: limits, recommendation: recommendation, exercises: details)
     }
 }
