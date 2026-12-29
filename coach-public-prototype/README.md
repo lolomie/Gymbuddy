@@ -25,3 +25,17 @@ Turnstile verification and challenge issuance/rate-limiting, retention alarms,
 privacy and semantic safety review, source-grounded questions, provider agreement
 and separate bounded production approval. Vercel protected developer pilot stays
 separate. No public activation or paid resource is authorized by this source.
+
+## Stage 2: fixed public information topics (locked)
+
+The hypothetical public wire accepts a canonical topic ID and style, not a free
+question. Ten source-backed topics mirror the Android curated registry. The
+primary response and evidence IDs are deterministic; a future model may choose
+one of two approved supplementary sentences, explicitly identified as
+model-selected. This does not claim an unrestricted generative coach.
+`native.test.mjs` uses only an injected synthetic binding to test the parser,
+strict exact supplement allowlist, fixed model ID, no retry and cost estimate.
+The token bound is an unverified hypothesis because provider chat-template
+overhead is not documented/proven; a production binding and reservation remain
+intentionally unreachable. No raw personal or training data is accepted by
+this prototype. Run `node native.test.mjs` and `node prototype.test.mjs`.

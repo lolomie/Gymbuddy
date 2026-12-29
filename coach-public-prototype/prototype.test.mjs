@@ -53,14 +53,15 @@ const proof=(f,h,n)=>({deviceHash:h,challengeHash:hash(n),expiresAt:f.now()+3000
   const req=b=>new Request('https://lab.invalid/v1/public-coach',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},body:JSON.stringify({consent:CONSENT,...b})});
   let calls=0,challenges=0;
   const verifier=async p=>{challenges++;assert.equal(p.deviceHash,h);return {deviceHash:h,challengeHash:await hashText(p.nonce),expiresAt:f.now()+300000}};
-  const provider=async inputs=>{calls++;assert.deepEqual(Object.keys(inputs).sort(),['facts','question','style']);assert.equal(inputs.facts,null);throw Error('synthetic outage')};
+  const provider=async inputs=>{calls++;assert.deepEqual(Object.keys(inputs).sort(),['facts','style','topic']);assert.equal(inputs.facts,null);throw Error('synthetic outage')};
   const enroll={action:'enroll',challengeToken:'synthetic-proof',challengeNonce:nonce};
   const off=createPublicHandler({ledger:f.ledger,provider,challengeVerifier:verifier,reserveFor:()=>50});
   assert.equal((await off(req(enroll))).status,503);assert.equal(challenges,0);
   const on=createPublicHandler({ledger:f.ledger,flags:{enabled:true,freeConfirmed:true,enrollment:true,inference:true},provider,challengeVerifier:verifier,reserveFor:()=>50});
   assert.equal((await on(req(enroll))).status,200);assert.equal(challenges,1);
-  const ask={action:'ask',requestId:'11111111-2222-4333-8444-555555555555',question:'Was bedeutet RIR?',style:'Mentor',facts:null,previewConfirmed:true};
+  const ask={action:'ask',requestId:'11111111-2222-4333-8444-555555555555',topic:'rir',style:'Mentor',facts:null,previewConfirmed:true};
   assert.equal((await on(req({...ask,facts:{sessions:2}}))).status,400);
+  assert.equal((await on(req({...ask,question:'private synthetic fixture'}))).status,400);
   assert.equal((await on(req({...ask,previewConfirmed:false}))).status,400);
   assert.equal(calls,0);
   assert.equal((await on(req(ask))).status,502);assert.equal(calls,1);

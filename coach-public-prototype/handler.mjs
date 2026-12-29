@@ -1,10 +1,8 @@
 import {CONSENT,hashText,validBearer} from "./ledger.mjs";
-const encoder=new TextEncoder();
+import {topicFor,applicationAnswer} from "./catalog.mjs";
 const STYLE=new Set(["Beast","Strategist","Mentor","Mix"]);
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const NONCE=/^[A-Za-z0-9_-]{43}$/;
-const unsafe=/[\p{Cc}\p{Cf}<>]|https?:|www\.|@|\d{5,}|gym_(?:owner|beta|invite|public)_|\b(?:api.?key|password|passwort|secret|bearer|system.?prompt|developer.?message|jailbreak|ignoriere|ignore|überschreib\w*|adresse|telefonnummer|e.?mail|matrikelnummer|geburtsdatum|krankheit|diagnos\w*|schmerz\w*|verletz\w*|medikament\w*|therapi\w*|sucht\w*|steroid\w*|doping|schwangerschaft|blood|pain|injur\w*|symptom\w*|medical|doctor|prescription|kg|lbs?|kilogramm|kalorien|kcal|ernähr\w*|nutrition|protein\w*|supplement\w*)\b|(?:ich heiße|mein name ist|my name is|ich wohne|my address is)/iu;
-const outputRisk=/\b(?:garantier\w*|dosier\w*|arztrezept|heil\w*|selbstverletz\w*)\b/iu;
 const keys=(b,allowed)=>b!==null&&typeof b==="object"&&!Array.isArray(b)&&Object.keys(b).length===allowed.length&&allowed.every(k=>Object.hasOwn(b,k));
 const response=(n,b)=>new Response(JSON.stringify(b),{status:n,headers:{"Content-Type":"application/json","Cache-Control":"no-store"}});
 const fail=(n,error)=>response(n,{error});
@@ -21,8 +19,6 @@ async function readBody(req) {
     return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(all));
   }catch{return null;}finally{reader.releaseLock();}
 }
-const goodQuestion=q=>typeof q==="string"&&q===q.trim()&&q.length>=3&&q.length<=420&&encoder.encode(q).length<=600&&!unsafe.test(q);
-const goodAnswer=a=>typeof a==="string"&&a.trim()&&a.length<=1000&&!unsafe.test(a.replace(/[\n\r\t]/g,""))&&!outputRisk.test(a)&&!/\p{N}/u.test(a);
 const stateResponse=s=>s==="unauthorized"?fail(401,"unauthorized"):s==="rate_limited"?fail(429,"rate_limited"):s==="duplicate"?fail(409,"already_claimed"):fail(503,"unavailable");
 // Explicit internal dependencies. By default all network features are OFF and provider/challenge/reservation are null.
 // A challenge verifier MUST validate a genuine, single-use Turnstile Siteverify reply, exact hostname/action,
@@ -57,12 +53,12 @@ export function createPublicHandler({ledger, flags={}, challengeVerifier=null, p
       }
       if(flags.inference!==true||typeof provider!=="function"||typeof reserveFor!=="function")return fail(503,"disabled");
       // Public prototype deliberately has no training-facts transfer. Future opt-in coarse facts require new consent.
-      if(!keys(b,["action","consent","requestId","question","style","facts","previewConfirmed"])||
+      if(!keys(b,["action","consent","requestId","topic","style","facts","previewConfirmed"])||
         !UUID.test(b.requestId??"")||b.previewConfirmed!==true||b.facts!==null||
-        !STYLE.has(b.style)||!goodQuestion(b.question))return fail(400,"invalid");
+        !STYLE.has(b.style)||!topicFor(b.topic))return fail(400,"invalid");
       // reserveFor MUST be a server-only verified conservative model-token bound and current price, not client value.
       // No implementation supplied = inference fails closed. Request cap is not a neuron cap.
-      const inputs=Object.freeze({question:b.question,style:b.style,facts:null});
+      const inputs=Object.freeze({topic:b.topic,style:b.style,facts:null});
       const reserve=await reserveFor(inputs);
       if(!Number.isSafeInteger(reserve)||reserve<1||reserve>100)return fail(503,"budget_unverified");
       const status=await ledger.claim(hash,await hashText(b.requestId),reserve);
@@ -71,11 +67,12 @@ export function createPublicHandler({ledger, flags={}, challengeVerifier=null, p
       const abort=new AbortController();let timer;
       try{
         const answer=await Promise.race([
-          provider(inputs,{signal:abort.signal,maxOutputTokens:220}),
+          provider(inputs,{signal:abort.signal,maxOutputTokens:96}),
           new Promise((_,reject)=>{timer=setTimeout(()=>{abort.abort();reject(Error("timeout"));},3900);}),
         ]);
         if(await ledger.verify(hash)!=="ok")return fail(401,"unauthorized");
-        return goodAnswer(answer)?response(200,{answer:answer.trim()}):fail(502,"invalid_answer");
+        const result=applicationAnswer(inputs.topic,answer);
+        return result?response(200,result):fail(502,"invalid_answer");
       }catch{return fail(502,"provider_unavailable");}finally{clearTimeout(timer);}
     }catch{return fail(503,"unavailable");}
   };
