@@ -26,4 +26,5 @@ dependencies {
     // Java-only, behind a runtime-only dependency in :app. Never expose the newer
     // Kotlin metadata from this SDK on the app's Kotlin/Hilt compile classpath.
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.13.1")
+    testImplementation("junit:junit:4.13.2")
 }

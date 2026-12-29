@@ -208,6 +208,7 @@ internal class DeviceCoach private constructor(private val context: Context) {
         var failure: DeviceCoachFailure? = null
         var phase = DeviceAttemptPhase.APP_PREFLIGHT
         var attempted = false
+        var workerDiagnostic: DeviceWorkerDiagnostic? = null
         try {
             if (SystemClock.elapsedRealtime() < cooldownUntil) {
                 _state.value = _state.value.copy(message = "Die vorige Geräte-KI wird noch beendet. Versuche es in einigen Sekunden erneut.")
@@ -221,6 +222,7 @@ internal class DeviceCoach private constructor(private val context: Context) {
             pendingWritten = true // The write may survive cancellation during the dispatcher handoff.
             val committed = withContext(NonCancellable + Dispatchers.IO) {
                 try { prefs.edit().putBoolean("generationPending", true)
+                    .remove("lastWorkerDiagnostic")
                     .putLong("generationStartedMs", System.currentTimeMillis()).commit() }
                 catch (_: Exception) { false }
             }
@@ -233,6 +235,7 @@ internal class DeviceCoach private constructor(private val context: Context) {
             phase = DeviceAttemptPhase.WORKER_RESULT
             val response = withTimeoutOrNull(45_000L) { request(prompt) }
                 ?: DeviceRequestResult(failure = DeviceCoachFailure.TIMEOUT)
+            workerDiagnostic = response.workerDiagnostic
             failure = response.failure
             if (failure != null) return null
             val result = accept(response.answer)
@@ -268,6 +271,7 @@ internal class DeviceCoach private constructor(private val context: Context) {
                     withContext(NonCancellable + Dispatchers.IO) {
                         runCatching { prefs.edit().putString("lastAttemptOutcome", failure?.name ?: "ANSWER")
                             .putString("lastAttemptPhase", phase.name)
+                            .putString("lastWorkerDiagnostic", workerDiagnostic?.encode())
                             .putLong("lastAttemptAtMs", System.currentTimeMillis()).commit() }
                     }
                 }
@@ -308,7 +312,16 @@ internal class DeviceCoach private constructor(private val context: Context) {
                 if (message.what != RESULT) false else {
                     val result = try {
                         val data = message.data
+                        @Suppress("DEPRECATION")
+                        val diagnostic = runCatching { if (data.get("sawText") is Boolean && data.get("sawThought") is Boolean)
+                            DeviceWorkerDiagnostic.parse(listOf(
+                            data.getString("workerPhase"), data.getString("workerDetail"), data.getString("verifyTime"),
+                            data.getString("initTime"), data.getString("firstTextTime"), data.getString("totalTime"),
+                            if (data.getBoolean("sawText")) "1" else "0",
+                            if (data.getBoolean("sawThought")) "1" else "0",
+                        ).joinToString("|")) else null }.getOrNull()
                         acceptedDeviceRequest(data.getBoolean("ok"), data.getString("status"), data.getString("answer"))
+                            .copy(workerDiagnostic = diagnostic)
                     } catch (_: Exception) { DeviceRequestResult(failure = DeviceCoachFailure.PROTOCOL) }
                     complete(result)
                     true
@@ -356,8 +369,10 @@ internal class DeviceCoach private constructor(private val context: Context) {
             if (typed == null || phase == null || whenMs <= 0L) null
             else "$typed · $phase · vor ${((System.currentTimeMillis()-whenMs)/60_000L).coerceAtLeast(0L)} Min."
         }.getOrNull()
+        val worker = runCatching { DeviceWorkerDiagnostic.parse(prefs.getString("lastWorkerDiagnostic", null)) }.getOrNull()
         val fallback = "${snapshot.technicalText()}\nAktuelle Vorprüfung: ${current?.name ?: "BEREIT"}." +
             "\nLetzter Anfrageversuch: ${attempt ?: "noch nicht erfasst"}." +
+            (worker?.let { "\n${it.display()}" } ?: "") +
             "\nSicherheits-/Prozessverlauf: ${last?.name ?: "kein gespeicherter Status"}. "
         if (Build.VERSION.SDK_INT < 30) return@withContext fallback + "Android stellt keine Prozessdiagnose bereit."
         try {
