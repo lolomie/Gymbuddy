@@ -1,0 +1,19 @@
+name: iOS core smoke
+on:
+  push:
+    branches: [ios-core-smoke-20261229]
+    paths:
+      - '.github/workflows/ios-core-smoke.yml'
+      - 'ios/GymCore/**'
+permissions:
+  contents: read
+jobs:
+  swift-core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - run: swift --version
+      - run: swift test --package-path ios/GymCore
