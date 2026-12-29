@@ -3,7 +3,7 @@ import XCTest
 final class GymOSUITests: XCTestCase {
     override func setUpWithError() throws { continueAfterFailure = false }
 
-    func testFourTabsAndOptionalCrew() {
+    func testFiveTabsAndOptionalCrew() {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(en)", "-gym.ios.language", "en"]
         app.launch()
@@ -12,6 +12,7 @@ final class GymOSUITests: XCTestCase {
         XCTAssertTrue(tabBar.buttons["Training"].exists)
         XCTAssertTrue(tabBar.buttons["Coach"].exists)
         XCTAssertTrue(tabBar.buttons["Progress"].exists)
+        XCTAssertTrue(tabBar.buttons["CREW"].exists)
         XCTAssertTrue(app.buttons["today.training"].exists)
         XCTAssertFalse(app.otherElements["crew.registrationPreview"].exists)
         app.buttons["today.training"].tap()
@@ -20,11 +21,17 @@ final class GymOSUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Train with purpose."].waitForExistence(timeout: 5))
         tabBar.buttons["Progress"].tap()
         XCTAssertTrue(app.staticTexts["Training history"].waitForExistence(timeout: 5))
-        app.buttons["crew.entry"].tap()
+        tabBar.buttons["CREW"].tap()
         XCTAssertTrue(app.staticTexts["Stronger together."].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Join or create an account"].exists)
-        XCTAssertEqual(app.textFields.count, 0) // no credential collection in the preview
-        app.buttons["Done"].tap()
+        XCTAssertEqual(app.textFields.count, 0)
+        app.buttons["crew.exploreFriends"].tap()
+        XCTAssertTrue(app.buttons["crew.findFriends"].waitForExistence(timeout: 5))
+        app.buttons["crew.section.requests"].tap()
+        XCTAssertTrue(app.staticTexts["Incoming requests"].waitForExistence(timeout: 5))
+        app.buttons["crew.section.profile"].tap()
+        XCTAssertTrue(app.staticTexts["crew.registrationPreview"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.textFields.count, 0) // no credential collection, no synthetic posts
+        tabBar.buttons["Progress"].tap()
         XCTAssertTrue(app.staticTexts["Training history"].waitForExistence(timeout: 5))
     }
 
@@ -126,6 +133,18 @@ final class GymOSUITests: XCTestCase {
         let confirmedDelete = app.sheets.buttons["Delete cardio"].firstMatch
         XCTAssertTrue(confirmedDelete.waitForExistence(timeout: 5)); confirmedDelete.tap()
         XCTAssertTrue(app.staticTexts["No cardio in this period."].waitForExistence(timeout: 5))
+    }
+
+    func testCrewGermanAccessibilityNavigation() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(de)", "-gym.ios.language", "de", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch(); app.tabBars.buttons["CREW"].tap()
+        let request = app.buttons["crew.section.requests"]
+        for _ in 0..<4 where !request.isHittable { app.swipeUp() }
+        XCTAssertTrue(request.exists); request.tap()
+        XCTAssertTrue(app.staticTexts["Eingehende Anfragen"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.tabBars.buttons["Fortschritt"].exists)
+        XCTAssertEqual(app.textFields.count, 0)
     }
 
     func testGermanLargeTextRoute() {

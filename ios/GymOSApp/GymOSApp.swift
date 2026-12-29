@@ -69,10 +69,10 @@ extension EnvironmentValues {
 }
 
 enum GymTab: String, CaseIterable, Identifiable {
-    case today, training, coach, progress
+    case today, training, coach, crew, progress
     var id: String { rawValue }
     var icon: String {
-        switch self { case .today: return "house"; case .training: return "dumbbell"; case .coach: return "bolt.shield"; case .progress: return "chart.line.uptrend.xyaxis" }
+        switch self { case .today: return "house"; case .training: return "dumbbell"; case .coach: return "bolt.shield"; case .crew: return "person.2"; case .progress: return "chart.line.uptrend.xyaxis" }
     }
 }
 
@@ -86,8 +86,7 @@ struct GymRoot: View {
     @Environment(\.colorScheme) private var systemScheme
     @StateObject private var trainingModel = LocalTrainingModel()
     @State private var tab: GymTab = .today
-    @State private var sheet: Sheet?
-    private enum Sheet: String, Identifiable { case crew, settings; var id: String { rawValue } }
+    @State private var settingsOpen = false
 
     var body: some View {
         let market = MarketLanguage.resolve(language)
@@ -106,17 +105,14 @@ struct GymRoot: View {
                                 Text("GYM.OS").font(.headline.weight(.black))
                                     .foregroundStyle(palette.text).accessibilityHidden(true)
                             }
-                            ToolbarItemGroup(placement: .topBarTrailing) {
-                                Button { sheet = .crew } label: { Image(systemName: "person.2") }
-                                    .accessibilityLabel(copy("crew.title"))
-                                    .accessibilityIdentifier("crew.entry")
-                                Button { sheet = .settings } label: { Image(systemName: "slider.horizontal.3") }
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button { settingsOpen = true } label: { Image(systemName: "slider.horizontal.3") }
                                     .accessibilityLabel(copy("settings.title"))
                                     .accessibilityIdentifier("settings.entry")
                             }
                         }
                 }
-                .tabItem { Label(copy("tab.\(item.rawValue)"), systemImage: item.icon) }
+                .tabItem { Label(copy("tab.\(item.rawValue)"), systemImage: item.icon).accessibilityLabel(copy("tab.\(item.rawValue)")) }
                 .tag(item)
                 .toolbarBackground(palette.surface, for: .tabBar)
                 .toolbarBackground(.visible, for: .tabBar)
@@ -130,13 +126,8 @@ struct GymRoot: View {
         .environment(\.gymCopy, copy)
         .environment(\.locale, Locale(identifier: market.rawValue))
         .environment(\.layoutDirection, market.direction)
-        .sheet(item: $sheet) { target in
-            NavigationStack {
-                switch target {
-                case .crew: CrewPreview()
-                case .settings: SettingsPreview(theme: $theme, language: $language, goal: $goal)
-                }
-            }
+        .sheet(isPresented: $settingsOpen) {
+            NavigationStack { SettingsPreview(theme: $theme, language: $language, goal: $goal) }
             .tint(palette.accent)
             .preferredColorScheme(theme.preferredScheme)
             .environment(\.gymPalette, palette)
@@ -151,6 +142,7 @@ struct GymRoot: View {
         case .today: TodayPreview(goal: $goal) { tab = .training }
         case .training: TrainingPreview()
         case .coach: CoachPreview()
+        case .crew: CrewPreview { tab = .today }
         case .progress: ProgressPreview()
         }
     }

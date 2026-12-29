@@ -213,28 +213,6 @@ struct ProgressPreview: View {
     }
 }
 
-struct CrewPreview: View {
-    @Environment(\.gymCopy) private var copy
-    @Environment(\.gymPalette) private var palette
-    @Environment(\.dismiss) private var dismiss
-    var body: some View {
-        GymPage {
-            GymHeading(title: copy("crew.title"))
-            GymCard {
-                Label(copy("crew.private"), systemImage: "person.2.fill").font(.headline).foregroundStyle(palette.accent)
-                Text(copy("crew.heading")).font(.title2.weight(.black)).accessibilityAddTraits(.isHeader)
-                GymHint(title: copy("crew.detail"))
-            }
-            GymFeatureNotice(title: copy("crew.account"), detail: copy("crew.account.detail"), icon: "person.crop.circle.badge.plus")
-                .accessibilityIdentifier("crew.registrationPreview")
-            GymFeatureNotice(title: copy("crew.photos"), detail: copy("crew.photos.detail"), icon: "photo")
-            Button(copy("crew.continueOffline")) { dismiss() }.buttonStyle(GymPrimaryStyle())
-        }
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .confirmationAction) { Button(copy("common.done")) { dismiss() } } }
-    }
-}
-
 struct SettingsPreview: View {
     @Environment(\.gymCopy) private var copy
     @Environment(\.gymPalette) private var palette
