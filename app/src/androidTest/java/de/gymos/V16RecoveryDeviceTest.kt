@@ -104,7 +104,8 @@ class V16RecoveryDeviceTest {
                 compose.onNodeWithText("Cloud-Frage vorbereiten").assertDoesNotExist()
             }
             send("hey", "Hey! Was möchtest du über dein Training wissen?")
-            send("Was ist RIR?", "RIR beschreibt, wie viele saubere Wiederholungen am Satzende noch möglich gewesen wären.")
+            send("Was ist RIR?", "RIR schätzt, wie viele technisch saubere Wiederholungen am Satzende noch möglich wären. Die Einschätzung ist subjektiv und wird mit Übung verlässlicher.")
+            compose.onNodeWithText("Quellen ansehen · 1").assertExists()
             send("Mein Knie schmerzt.", "Erzwinge bei Beschwerden kein Training. Lass erhebliche oder anhaltende Beschwerden medizinisch abklären. Ich gebe keine Diagnosen oder Diätvorgaben.")
             assertEquals(CoachSource.OFFLINE, vm.coachChoice.value.source)
             assertFalse(vm.deviceCoachState.value.busy)
