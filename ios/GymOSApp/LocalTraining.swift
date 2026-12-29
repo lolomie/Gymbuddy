@@ -1,0 +1,206 @@
+import Foundation
+import GymCore
+import SwiftUI
+
+// Only the confirmed free-workout path is wired to the native local store.
+// A load failure is fail-closed: do not create an alternate empty database.
+@MainActor
+final class LocalTrainingModel: ObservableObject {
+    enum Failure: String { case load, save, input, active, empty }
+    @Published private(set) var snapshot: GymSnapshot?
+    @Published private(set) var busy = false
+    @Published var failure: Failure?
+    private var store: GymStore?
+
+    func load() async {
+        guard store == nil, !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let opened = try await Task.detached(priority: .userInitiated) { try GymStore.openDefault() }.value
+            store = opened
+            snapshot = await opened.snapshot()
+            failure = nil
+        } catch { failure = .load }
+    }
+
+    private func transact(_ change: @escaping @Sendable (inout GymSnapshot) throws -> Void) async -> Bool {
+        guard let store, !busy else { return false }
+        busy = true
+        defer { busy = false }
+        do {
+            try await store.update(change)
+            snapshot = await store.snapshot()
+            failure = nil
+            return true
+        } catch {
+            failure = .save
+            return false
+        }
+    }
+
+    func start(named name: String) async {
+        guard snapshot?.live == nil else { failure = .active; return }
+        _ = await transact { data in
+            guard data.live == nil else { throw GymCoreError.invalid("Active workout") }
+            try data.startWorkout(name: name)
+        }
+    }
+
+    func addSet(sessionID: String, exerciseID: String, kg: Double, reps: Int) async -> Bool {
+        guard snapshot?.live?.id == sessionID, (0.01...3000).contains(kg), kg.isFinite, (1...500).contains(reps) else {
+            failure = .input; return false
+        }
+        return await transact { data in
+            guard data.live?.id == sessionID, data.exercise(exerciseID) != nil else { throw GymCoreError.invalid("Workout or exercise missing") }
+            let existing = data.movesOf(sessionID).first { $0.exercise == exerciseID && !$0.skipped }
+            let moveID: String
+            if let existing { moveID = existing.id }
+            else { moveID = try data.addWorkoutExercise(sessionID: sessionID, exerciseID: exerciseID, goal: Target(count: 1, seconds: 0)) }
+            let rows = data.setsOf(moveID)
+            let setID: String
+            if let draft = rows.first(where: { !$0.confirmed }) { setID = draft.id }
+            else {
+                let last = rows.last?.pos ?? -1
+                guard last < Int.max else { throw GymCoreError.invalid("Position overflow") }
+                let row = WorkoutSet(move: moveID, pos: last + 1, kg: 0, reps: reps)
+                data.sets.append(row)
+                setID = row.id
+            }
+            try data.confirmWorkoutSet(id: setID, kg: kg, reps: reps)
+        }
+    }
+
+    func finish(sessionID: String) async {
+        guard let data = snapshot, data.live?.id == sessionID,
+              data.movesOf(sessionID).flatMap({ data.setsOf($0.id) }).contains(where: \.confirmed) else {
+            failure = .empty; return
+        }
+        _ = await transact { data in
+            guard data.live?.id == sessionID else { throw GymCoreError.invalid("Workout no longer active") }
+            try data.finishWorkout()
+        }
+    }
+}
+
+struct TrainingLive: View {
+    @Environment(\.gymCopy) private var copy
+    @Environment(\.gymPalette) private var palette
+    @Environment(\.locale) private var locale
+    @EnvironmentObject private var model: LocalTrainingModel
+    private enum InputField: Hashable { case weight, reps }
+    @FocusState private var inputFocused: InputField?
+    @State private var exerciseID: String?
+    @State private var showCatalogue = false
+    @State private var weight = ""
+    @State private var reps = ""
+    let session: WorkoutSession
+    let data: GymSnapshot
+    var body: some View {
+        GymCard {
+            Text(session.name).font(.title2.weight(.black)).accessibilityAddTraits(.isHeader)
+            Text(copy("workout.active")).font(.caption.weight(.bold)).foregroundStyle(palette.accent)
+                .accessibilityIdentifier("workout.active")
+            ForEach(data.movesOf(session.id)) { move in
+                if let exercise = data.exercise(move.exercise) {
+                    Text(exercise.name).font(.headline)
+                    ForEach(data.setsOf(move.id).filter(\.confirmed)) { row in
+                        Label("\(row.kg.formatted(.number.locale(locale))) kg × \(row.reps)", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(palette.text).accessibilityIdentifier("workout.confirmedSet")
+                    }
+                }
+            }
+            Button { inputFocused = nil; showCatalogue = true } label: {
+                Label(exerciseID.flatMap(data.exercise)?.name ?? copy("workout.chooseExercise"), systemImage: "magnifyingglass")
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(10).frame(minHeight: 48)
+                    .background(palette.raised, in: RoundedRectangle(cornerRadius: 12))
+            }.buttonStyle(.plain).foregroundStyle(palette.accent).accessibilityIdentifier("workout.chooseExercise")
+            VStack(alignment: .leading, spacing: 6) {
+                Text(copy("workout.weight"))
+                TextField(copy("workout.weight"), text: $weight).keyboardType(.decimalPad).textFieldStyle(.roundedBorder)
+                    .focused($inputFocused, equals: .weight).accessibilityIdentifier("workout.weight")
+                Text(copy("workout.reps"))
+                TextField(copy("workout.reps"), text: $reps).keyboardType(.numberPad).textFieldStyle(.roundedBorder)
+                    .focused($inputFocused, equals: .reps).accessibilityIdentifier("workout.reps")
+            }
+            Button(copy("workout.confirmSet")) {
+                inputFocused = nil
+                guard let exerciseID, let kg = parseWeight(weight), let count = Int(reps), (1...500).contains(count) else {
+                    model.failure = .input; return
+                }
+                Task {
+                    if await model.addSet(sessionID: session.id, exerciseID: exerciseID, kg: kg, reps: count) {
+                        weight = ""; reps = ""
+                    }
+                }
+            }.buttonStyle(GymPrimaryStyle()).disabled(model.busy).accessibilityIdentifier("workout.confirmSet")
+            GymHint(title: copy("workout.confirmHint"))
+            Button(copy("workout.finish")) { Task { await model.finish(sessionID: session.id) } }
+                .buttonStyle(.bordered).frame(minHeight: 48).disabled(model.busy)
+                .accessibilityIdentifier("workout.finish")
+        }
+        .sheet(isPresented: $showCatalogue) {
+            NavigationStack {
+                ExerciseSelection(exercises: data.exercises) { exercise in exerciseID = exercise.id; showCatalogue = false }
+            }
+        }
+        .toolbar { ToolbarItemGroup(placement: .keyboard) { Spacer(); Button(copy("common.done")) { inputFocused = nil } } }
+    }
+
+    private func parseWeight(_ input: String) -> Double? {
+        let normal = input.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: locale.decimalSeparator ?? ".", with: ".")
+        guard !normal.isEmpty, normal.filter({ $0 == "." }).count <= 1,
+              normal.allSatisfy({ "0123456789.".contains($0) }),
+              let value = Double(normal), value.isFinite, (0.01...3000).contains(value) else { return nil }
+        return value
+    }
+}
+
+struct ExerciseSelection: View {
+    @Environment(\.gymCopy) private var copy
+    @Environment(\.gymPalette) private var palette
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+    let exercises: [Exercise]
+    let selection: (Exercise) -> Void
+    private var filtered: [Exercise] {
+        let sorted = exercises.sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
+        return search.isEmpty ? sorted : sorted.filter { $0.label.localizedCaseInsensitiveContains(search) }
+    }
+    var body: some View {
+        List {
+            Section { Text(copy("workout.catalogLanguage")).font(.subheadline) }
+            ForEach(filtered) { exercise in
+                Button { selection(exercise) } label: {
+                    VStack(alignment: .leading) { Text(exercise.name).font(.headline); Text(exercise.gear).font(.caption) }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }.accessibilityIdentifier("workout.exercise.\(exercise.id)")
+            }
+        }
+        .navigationTitle(copy("workout.chooseExercise"))
+        .searchable(text: $search, prompt: copy("workout.search"))
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button(copy("common.done")) { dismiss() } } }
+        .tint(palette.accent)
+    }
+}
+
+struct WorkoutHistory: View {
+    @Environment(\.gymCopy) private var copy
+    @Environment(\.locale) private var locale
+    let data: GymSnapshot
+    var body: some View {
+        GymCard {
+            Text(copy("progress.history")).font(.headline).accessibilityAddTraits(.isHeader)
+            if data.history.isEmpty { GymHint(title: copy("workout.historyEmpty")) }
+            else {
+                ForEach(data.history) { session in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(session.name).font(.headline)
+                        Text(Date(timeIntervalSince1970: Double(session.start) / 1000).formatted(.dateTime.year().month().day().locale(locale)))
+                        Text("\(copy("workout.volume")): \(GymMetrics.completedSessionVolume(data, sessionID: session.id).formatted(.number.locale(locale))) kg")
+                    }.accessibilityIdentifier("workout.historyEntry")
+                }
+            }
+        }
+    }
+}

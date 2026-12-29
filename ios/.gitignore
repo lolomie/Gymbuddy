@@ -1,0 +1,6 @@
+GymOS.xcodeproj/
+GymCore/.build/
+GymCore/.swiftpm/
+DerivedData/
+*.xcresult
+*.xcuserstate
