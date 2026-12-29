@@ -162,7 +162,14 @@ public extension GymSnapshot {
     /// same uniform load/target/reserve, >=4 distinct local dates with 1...21 day gaps and bounded same-sign trend.
     func reviewCompletedSession(_ sessionID: String, context: SessionReviewContext = SessionReviewContext(),
                                 timeZone: TimeZone = .current) -> CompletedSessionReview? {
-        guard let session = history.first(where: { $0.id == sessionID }), session.end != nil else { return nil }
+        GymHistoryIndex(self).reviewCompletedSession(sessionID, context: context, timeZone: timeZone)
+    }
+}
+
+public extension GymHistoryIndex {
+    func reviewCompletedSession(_ sessionID: String, context: SessionReviewContext = SessionReviewContext(),
+                                timeZone: TimeZone = .current) -> CompletedSessionReview? {
+        guard let session = completedSession(sessionID) else { return nil }
         let calendar = localCalendar(timeZone)
         let moves = movesOf(sessionID)
         let activeMoves = moves.filter { !$0.skipped }
@@ -177,7 +184,7 @@ public extension GymSnapshot {
             return ReviewAttempt(session: logged, target: move.goal,
                                  sets: setsOf(move.id).filter { $0.isWorking && $0.kind == .work })
         }
-        let earlier = history.reversed().filter { previous in
+        let earlier = history.filter { previous in
             previous.start < session.start && previous.day == session.day &&
             sessionDate(previous, calendar) < sessionDate(session, calendar)
         }
@@ -190,7 +197,10 @@ public extension GymSnapshot {
             let rows = matching.flatMap { setsOf($0.id).filter { $0.confirmed && $0.isValid } }
             let current = attempt(session, id)
             if let current { currentAttempts[id] = current }
-            let priorAttempts = earlier.compactMap { attempt($0, id) }
+            if Task.isCancelled { return nil }
+            // Only the most recent three eligible attempts can affect the prior comparison
+            // and four-attempt forecast. Preserve chronological order and all existing rules.
+            let priorAttempts = Array(earlier.lazy.compactMap { attempt($0, id) }.prefix(3).reversed())
             let prior = priorAttempts.last.flatMap { p in current.flatMap { c in comparable(p, c, calendar) ? p : nil } }
             let delta = prior.flatMap { p in current.map { $0.repetitions.reduce(0, +) - p.repetitions.reduce(0, +) } }
             let gear = exercise(id)?.gear
@@ -234,7 +244,7 @@ public extension GymSnapshot {
         else if unknownReserve > 0 { recommendation = .recordReserveBeforeIncreasingLoad }
         else { recommendation = .repeatComparableEffort(exerciseID: details.first(where: { $0.projection != nil })?.exerciseID ?? details.first?.exerciseID) }
         let daySessions = history.filter { calendar.isDate(sessionDate($0, calendar), inSameDayAs: sessionDate(session, calendar)) }
-        let dayVolume = daySessions.reduce(0.0) { $0 + GymMetrics.completedSessionVolume(self, sessionID: $1.id) }
+        let dayVolume = daySessions.reduce(0.0) { $0 + completedVolume($1.id) }
         let hasProjection = details.contains { $0.projection != nil }
         let reasonRow = details.first { row in
             guard let gear = exercise(row.exerciseID)?.gear else { return false }
