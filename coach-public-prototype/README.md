@@ -1,0 +1,27 @@
+# GYM.OS public Coach quota prototype — not deployed
+
+The Android app must remain usable without sign-up or a network. An explicitly
+enabled and separately consented public Coach may eventually use a random
+per-installation key, independent of CREW or other developer pilot keys. The
+prototype retains only hashed keys, counters, replay identifiers and expiration
+times. It has no training history, raw identity or custom IP logging. This is
+pseudonymization rather than anonymization. Model provider and platform metadata
+have separate terms. No provider binding or production deployment is configured.
+
+The private SQLite Durable Object is intended to serialize all enrollment,
+request claims and revocation. The account-wide target is at most 100 requests
+per UTC day and 8,000 reserved neurons; each enrolled installation is limited to
+three requests/day and at least 60 seconds between calls, including midnight.
+These are upper bounds, not guaranteed availability. The provider free limit
+still applies across the account. No retry/refund after any attempted inference.
+
+Run `node prototype.test.mjs` with Node supporting built-in node:sqlite. It tests
+the synchronous transaction adapter in memory; it does not prove actual
+Cloudflare runtime or concurrent RPC behavior.
+
+Release blockers: native runtime/SQLite migration verification, verified
+conservative provider-token and current neuron-price reservation, actual
+Turnstile verification and challenge issuance/rate-limiting, retention alarms,
+privacy and semantic safety review, source-grounded questions, provider agreement
+and separate bounded production approval. Vercel protected developer pilot stays
+separate. No public activation or paid resource is authorized by this source.

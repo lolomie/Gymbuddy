@@ -4,8 +4,9 @@ const { createHash } = require('node:crypto');
 const { createPostgresStore } = require('./beta-store');
 
 const CONSENT = 'coach-cloud-v1';
-const {V2, validConversationAsk, conversationPayload, validConversationAnswer} = require('./conversation');
-const MODEL = '@cf/mistralai/mistral-small-3.1-24b-instruct';
+const {V2, validConversationAsk} = require('./conversation');
+const {MODEL,extractNative,nativePayload}=require('./cloudflare-native');
+const {selectGroundedIntent,groundedPayload,groundedAnswer}=require('./grounded-intent');
 const QUESTION = /^(Fasse meine Trainingseinheiten zusammen\.|Erkläre die Veränderung meiner Wiederholungsleistung\.)( Zeitraum: (Heute|Gestern|Woche|Vorwoche|Monat|Vormonat|Zuletzt)\.)?$/u;
 const STYLES = new Set(['Beast','Strategist','Mentor','Mix']);
 const numeric = /[+-]?\d+(?:[.,]\d+)?/g;
@@ -47,10 +48,7 @@ function validAsk(body) {
 // No identifiers, user notes, exercise names, exact dates, weights, measurements, images, or health details.
 function providerPayload(body) {
     const f = body.facts;
-    return {
-        model: MODEL, temperature: 0.15, max_tokens: 220,
-        options: {rejectIfBusy:true},
-        messages: [
+    return nativePayload([
             {role:'system',content:
                 'Du bist eine KI für allgemeine Trainingsstatistik, kein Trainer oder Arzt. ' +
                 'Ordne die reduzierten Gesamtzahlen auf Deutsch kurz in höchstens drei Sätzen ein. ' +
@@ -62,8 +60,7 @@ function providerPayload(body) {
             {role:'user',content:JSON.stringify({
                 question:body.question, sessions:f.sessions, workingSets:f.workingSets,
                 repetitionsDelta:f.repetitionsDelta, truncated:f.truncated})},
-        ],
-    };
+        ],0.15);
 }
 
 function validAnswer(answer, facts) {
@@ -86,7 +83,7 @@ function providerConfig(env) {
         (env.COACH_CF_MODEL !== undefined && env.COACH_CF_MODEL !== MODEL) ||
         env.COACH_CF_BASE_URL !== undefined) return null;
     return {
-        url: 'https://api.cloudflare.com/client/v4/accounts/' + env.COACH_CF_ACCOUNT_ID + '/ai/v1/chat/completions',
+        url: 'https://api.cloudflare.com/client/v4/accounts/' + env.COACH_CF_ACCOUNT_ID + '/ai/run/'+MODEL,
         apiToken: env.COACH_CF_API_TOKEN,
     };
 }
@@ -104,11 +101,13 @@ function createBetaHandler(env=process.env, provider=global.fetch, injectedStore
             !['enroll','verify','ask','revoke'].includes(body.action)) return fail(res,400,'invalid_body');
         const action = body.action;
         const conversational = body.consent === V2;
+        let grounded=null;
         if (action === 'enroll') {
             if (!keys(body,['mode','action','consent','invite']) || !inviteHash(body.invite))
                 return fail(res,400,'invalid_body');
         } else if (action === 'ask') {
             if (!(conversational ? validConversationAsk(body) : validAsk(body))) return fail(res,400,conversational ? 'conversation_not_supported' : 'invalid_body');
+            if(conversational&&!(grounded=selectGroundedIntent(body)))return fail(res,400,'conversation_not_supported');
         } else if (!keys(body,['mode','action','consent'])) {
             return fail(res,400,'invalid_body');
         }
@@ -116,9 +115,10 @@ function createBetaHandler(env=process.env, provider=global.fetch, injectedStore
         // Revocation remains available while inference or beta enrolment is disabled.
         if (action !== 'revoke' && env.COACH_BETA_ENABLED !== 'true') return fail(res,503,'beta_disabled');
         if (action !== 'revoke' && conversational && env.COACH_CONVERSATION_ENABLED !== 'true') return fail(res,503,'conversation_disabled');
+        if (action !== 'revoke' && !conversational && env.COACH_V1_ENABLED !== 'true') return fail(res,503,'aggregate_beta_disabled');
         const config = action === 'revoke' ? null : providerConfig(env);
         if (action !== 'revoke' && !config) return fail(res,503,'provider_not_configured');
-        const payload = action === 'ask' ? JSON.stringify(conversational ? conversationPayload(body, MODEL) : providerPayload(body)) : null;
+        const payload = action === 'ask' ? JSON.stringify(conversational ? groundedPayload(grounded,body.style) : providerPayload(body)) : null;
         if (payload !== null && Buffer.byteLength(payload,'utf8') > 2000) return fail(res,400,'invalid_body');
         try {
             const db = database();
@@ -156,8 +156,9 @@ function createBetaHandler(env=process.env, provider=global.fetch, injectedStore
             if (response.status === 429) return fail(res,429,'rate_limited');
             if (!response.ok) return fail(res,502,'provider_error');
             const data = await response.json();
-            const answer = data?.choices?.[0]?.message?.content;
-            if (!(conversational ? validConversationAnswer(answer,body.facts) : validAnswer(answer,body.facts))) return fail(res,502,'invalid_provider_answer');
+            const answer=extractNative(data,{allowObservedPreviewLabel:env.VERCEL_ENV==="preview"&&env.COACH_ACCEPT_OBSERVED_MODEL_LABEL==="true"});
+            if(conversational){const verified=groundedAnswer(answer,grounded);return verified===null?fail(res,502,'invalid_provider_answer'):res.status(200).json({answer:verified});}
+            if(!validAnswer(answer,body.facts))return fail(res,502,'invalid_provider_answer');
             return res.status(200).json({answer:answer.trim()});
         } catch (_) {
             return fail(res,controller.signal.aborted ? 504 : 502,controller.signal.aborted ? 'timeout' : 'provider_error');
