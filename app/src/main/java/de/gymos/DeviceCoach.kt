@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -93,7 +94,7 @@ internal class DeviceCoach private constructor(private val context: Context) {
 
     fun setEnabled(enabled: Boolean) {
         val old = _state.value
-        if (old.busy || enabled && (!old.runtimeAvailable || !old.supportedDevice || !old.installed)) return
+        if (enabled && (old.busy || !old.runtimeAvailable || !old.supportedDevice || !old.installed)) return
         prefs.edit().putBoolean("enabled", enabled).apply()
         _state.value = old.copy(enabled = enabled, message = null)
     }
@@ -146,20 +147,25 @@ internal class DeviceCoach private constructor(private val context: Context) {
         }
     }
 
-    suspend fun removeModel() {
-        if (!lock.tryLock()) return
-        try {
+    suspend fun removeModel(): Boolean {
+        // Disable immediately, then wait for the in-flight model operation rather than
+        // silently skipping deletion during a full data reset.
+        setEnabled(false)
+        return lock.withLock {
             prefs.edit().remove("verified").putBoolean("enabled", false).apply()
             _state.value = _state.value.copy(installed = false, enabled = false, message = null)
             val deleted = withContext(Dispatchers.IO) {
                 val removed = !model.exists() || model.delete()
-                File(directory, "import.part").delete()
-                File(context.cacheDir, "local-ai-runtime").deleteRecursively()
-                removed
+                val part = File(directory, "import.part")
+                val partialRemoved = !part.exists() || part.delete()
+                val cache = File(context.cacheDir, "local-ai-runtime")
+                val cacheRemoved = !cache.exists() || cache.deleteRecursively()
+                removed && partialRemoved && cacheRemoved
             }
             _state.value = _state.value.copy(installed = false, enabled = false,
                 message = if (deleted) "Modell entfernt." else "Geräte-KI aus. Datei konnte nicht entfernt werden.")
-        } finally { lock.unlock() }
+            deleted
+        }
     }
 
     suspend fun explain(answer: Answer, snapshot: Snapshot): String? {

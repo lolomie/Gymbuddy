@@ -57,6 +57,7 @@ class CloudCoachBetaDeviceTest {
 
     private fun checkAccessibleOptIn(light: Boolean) {
         val calls = AtomicInteger()
+        val selections = AtomicInteger()
         val gateway = object : CloudCoachBetaGateway {
             override val configured = true
             override suspend fun enroll(token: String, invite: String): Boolean {
@@ -80,20 +81,23 @@ class CloudCoachBetaDeviceTest {
                 GymTheme(light = light) {
                     val beta = remember { CloudCoachBeta(storage, gateway) }
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                        CloudCoachBetaSettings(beta)
+                        CloudCoachBetaSettings(beta, selected = false, onSelectedChange = { selections.incrementAndGet() })
                     }
                 }
             }
         }
         compose.onNodeWithText("Cloud-KI · Beta").assertExists()
-        compose.onNodeWithText("Cloud-KI aktivieren").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Cloud-Zugang freischalten").performScrollTo().assertIsNotEnabled()
         compose.onNodeWithText("Einmaliger Einladungscode").performScrollTo().performTextInput(oneUse)
-        compose.onNodeWithText("Cloud-KI aktivieren").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Cloud-Zugang freischalten").performScrollTo().assertIsNotEnabled()
         assertEquals(0, calls.get())
         compose.onNodeWithText("Ich erlaube die Cloud-KI.").performScrollTo().performClick()
-        compose.onNodeWithText("Cloud-KI aktivieren").performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithText("Cloud-Zugang freischalten").performScrollTo().assertIsEnabled().performClick()
         compose.waitUntil(5_000) { calls.get() == 1 }
         compose.onNodeWithText("Cloud-KI widerrufen").performScrollTo().assertExists()
+        assertEquals(0, selections.get()) // Enrollment grants access, never chooses a source.
+        compose.onNodeWithText("Cloud-KI verwenden").performScrollTo().performClick()
+        assertEquals(1, selections.get())
     }
 
     @Test fun highFontOptInInDarkTheme() = checkAccessibleOptIn(light = false)

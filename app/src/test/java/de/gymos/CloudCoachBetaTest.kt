@@ -20,7 +20,11 @@ class CloudCoachBetaTest {
 
     private class MemoryStorage : CloudCoachBetaStorage {
         var record: CloudCoachBetaRecord? = null
-        override suspend fun read() = record
+        var reading: () -> Unit = {}
+        override suspend fun read(): CloudCoachBetaRecord? {
+            reading()
+            return record
+        }
         override suspend fun save(record: CloudCoachBetaRecord) { this.record = record }
         override suspend fun clear() { record = null }
     }
@@ -222,6 +226,19 @@ class CloudCoachBetaTest {
         assertNull(deferred.await())
         assertTrue(cancelled)
         assertEquals(CloudCoachBetaStatus.OFF, beta.status.value)
+    }
+
+    @Test
+    fun deselectionDuringCredentialReadPreventsNetworkEvenWithConsent() = runBlocking {
+        val storage = MemoryStorage()
+        val gateway = FakeGateway()
+        val beta = CloudCoachBeta(storage, gateway)
+        assertTrue(beta.enroll(invite, consentAccepted = true))
+        var selected = true
+        storage.reading = { selected = false }
+        assertNull(beta.explain(LocalCoach.ask(a, question), "Mix") { selected })
+        assertEquals(listOf("enroll"), gateway.events)
+        assertEquals(CloudCoachBetaStatus.ENABLED, beta.status.value)
     }
 
     @Test

@@ -7,7 +7,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.*
 import java.time.YearMonth
@@ -108,45 +107,46 @@ fun Memory(a: Analysis, vm: GymViewModel, close: () -> Unit) {
     }
 }
 
+private data class CoachQuestionRun(val question: Question, val choice: CoachChoice, val serial: Long)
+
 @Composable
 fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
-    var query by remember { mutableStateOf<Question?>(null) }
+    var run by remember { mutableStateOf<CoachQuestionRun?>(null) }
+    var serial by remember { mutableLongStateOf(0L) }
+    val query = run?.question
     var previous by remember { mutableStateOf<Question?>(null) }
     var dialog by remember { mutableStateOf("") }
     val focus = LocalFocusManager.current
-    val onlineCoach by vm.onlineCoachEnabled.collectAsState()
-    val betaCoach by vm.cloudCoachSelected.collectAsState()
+    val selected by vm.coachChoice.collectAsState()
     var interpreting by remember { mutableStateOf(false) }
-    val context = LocalContext.current
-    val device = remember(context) { DeviceCoach.get(context) }
-    val deviceState by device.state.collectAsState()
-    val devicePreferred = deviceState.enabled
     var cancelExplanation by remember { mutableStateOf(false) }
+    val submittedRun = run
+    val selectedAtComposition = selected
     val answer by
-        produceState<Answer?>(null, query, onlineCoach, betaCoach, devicePreferred, cancelExplanation) {
+        produceState<Answer?>(null, submittedRun, selectedAtComposition, cancelExplanation) {
+            interpreting = false
             value = null
-            val request = query ?: return@produceState
-            val verified = withContext(Dispatchers.Default) { LocalCoach.ask(a, request) }
+            val request = submittedRun ?: return@produceState
+            val verified = withContext(Dispatchers.Default) { LocalCoach.ask(a, request.question) }
             value = verified
-            if (cancelExplanation) return@produceState
-            // Explicitly selected local mode never silently switches to the Cloud.
-            interpreting = devicePreferred || betaCoach || onlineCoach
+            // Source revisions are captured only by an explicit question/selection.
+            // A mode change cancels this producer and can never send the old question again.
+            if (cancelExplanation || run?.serial != request.serial || request.choice != selectedAtComposition ||
+                request.choice != vm.coachChoice.value || request.choice.source == CoachSource.OFFLINE)
+                return@produceState
+            interpreting = true
             try {
-                when {
-                    devicePreferred -> {
-                        val explanation = device.explain(verified, a.data)
-                        if (explanation != null) value = verified.copy(onlineExplanation = explanation)
-                    }
-                    betaCoach -> {
-                        val explanation = vm.cloudCoachBeta.explain(verified, a.data.options.persona)
-                        if (explanation != null) value = verified.copy(onlineExplanation = explanation)
-                    }
-                    onlineCoach -> value = withContext(Dispatchers.Default) { vm.personalCoachEngine().answer(a, request) }
-                    else -> Unit
-                }
+                val explanation = vm.explainCoach(request.choice, verified, a)
+                if (explanation != null && run?.serial == request.serial && request.choice == vm.coachChoice.value)
+                    value = verified.copy(onlineExplanation = explanation)
             } finally { interpreting = false }
         }
+    fun submit(question: Question) {
+        cancelExplanation = false
+        serial += 1
+        run = CoachQuestionRun(question, vm.coachChoice.value, serial)
+    }
     fun send(raw: String) {
         if (raw.isBlank()) return
         focus.clearFocus()
@@ -160,12 +160,16 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
                     it.startsWith("gestern")
             }
         previous = last
-        cancelExplanation = false
-        query = if (follow && last != null) last.copy(text = raw) else Question(raw)
+        submit(if (follow && last != null) last.copy(text = raw) else Question(raw))
         text = ""
     }
     Sheet("Frag deinen Coach", close) {
-        Label(when { devicePreferred -> "Geräte-KI · lokal"; betaCoach -> "Cloud-KI · Beta"; onlineCoach -> "Cloud-KI · Entwicklertest"; else -> "Offline-Coach" })
+        Label(when (selected.source) {
+            CoachSource.DEVICE -> "Geräte-KI · lokal"
+            CoachSource.CLOUD_BETA -> "Cloud-KI · Beta"
+            CoachSource.CLOUD_OWNER -> "Cloud-KI · Entwicklertest"
+            CoachSource.OFFLINE -> "Offline-Coach"
+        })
         if (query == null) {
             Title("Was willst du wissen?")
             val chips =
@@ -193,7 +197,7 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
         query?.let { q ->
             TextButton({
                 text = q.text
-                query = null
+                run = null
             }) {
                 Text(q.text + "  ✎")
             }
@@ -202,17 +206,18 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
                     Label(ans.kind)
                     Text(ans.text, fontSize = 17.sp, lineHeight = 25.sp)
                 }
-                ans.onlineExplanation?.let { explanation ->
+                ans.onlineExplanation?.takeIf { run?.choice == selected && !cancelExplanation }?.let { explanation ->
                     Panel {
-                        Label(if (devicePreferred) "KI-Einordnung · auf Gerät" else "KI-Einordnung · Cloud")
+                        Label(if (run?.choice?.source == CoachSource.DEVICE) "KI-Einordnung · auf Gerät" else "KI-Einordnung · Cloud")
                         Text(explanation, fontSize = 17.sp, lineHeight = 25.sp)
                     }
                 }
-                if (interpreting && !cancelExplanation) {
-                    Hint(if (devicePreferred) "Deine Geräte-KI ordnet die Fakten ein …" else "Die Cloud-KI ordnet die Zusammenfassung ein …")
+                if (interpreting && !cancelExplanation && run?.choice == selected) {
+                    Hint(if (run?.choice?.source == CoachSource.DEVICE) "Deine Geräte-KI ordnet die Fakten ein …" else "Die Cloud-KI ordnet die Zusammenfassung ein …")
                     TextButton({ cancelExplanation = true }) { Text("Abbrechen") }
                 }
-                ans.options.forEach { e -> Route(e.label) { cancelExplanation = false; query = q.copy(exercise = e.id) } }
+                if (run?.choice != selected) Hint("Für die neue Coach-Auswahl stelle die Frage erneut.")
+                ans.options.forEach { e -> Route(e.label) { submit(q.copy(exercise = e.id)) } }
                 if (ans.evidence.isNotEmpty())
                     Route("Grundlage ansehen", "${ans.evidence.size} Übungsblöcke") {
                         dialog = "Belege"
@@ -247,14 +252,15 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
         Primary("Fragen", text.isNotBlank()) { send(text) }
         if (query != null)
             TextButton({
-                query = null
+                run = null
                 previous = null
                 text = ""
                 dialog = ""
             }) {
                 Text("Neue Unterhaltung")
             }
-        Hint(if (devicePreferred || (!onlineCoach && !betaCoach)) "Dein Fragetext bleibt auf diesem Gerät."
+        Hint(if (selected.source == CoachSource.DEVICE || selected.source == CoachSource.OFFLINE)
+            "Dein Fragetext bleibt auf diesem Gerät."
             else "Dein Fragetext bleibt lokal. In freigegebenen Cloud-Fragen werden nur ausgewählte Fakten übertragen.")
     }
     when (dialog) {

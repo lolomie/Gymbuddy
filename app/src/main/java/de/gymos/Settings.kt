@@ -212,15 +212,16 @@ fun Settings(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit, close: 
                         Toggle("Animationen", data.options.animation) { on ->
                             vm.runAction { changeOptions { it.copy(animation = on) } }
                         }
-                        val onlineCoach by vm.onlineCoachEnabled.collectAsState()
+                        val choice by vm.coachChoice.collectAsState()
+                        val onlineCoach = choice.source == CoachSource.CLOUD_OWNER
                         Label("Coach")
-                        DeviceCoachSettings(vm::pauseAllCloudCoaches)
-                        val betaCoach by vm.cloudCoachSelected.collectAsState()
+                        DeviceCoachSettings(vm::selectDeviceCoach)
+                        val betaCoach = choice.source == CoachSource.CLOUD_BETA
                         if (onlineCoachConfigured) CloudCoachBetaSettings(vm.cloudCoachBeta, betaCoach, vm::setCloudCoachSelected)
                         if (onlineCoachConfigured) {
                             val fingerprint by vm.coachFingerprint.collectAsState()
                             val busy by vm.coachAccessBusy.collectAsState()
-                            Hint("Persönlicher Entwicklertest · CREW bleibt getrennt. Standardmäßig lokal.")
+                            Hint("Persönlicher Entwicklertest · CREW bleibt getrennt. Beim App-Start ist Cloud-KI aus.")
                             if (fingerprint == null) {
                                 Button(onClick = vm::makeCoachAccess, enabled = !busy) {
                                     Text("Persönlichen Zugang erzeugen")

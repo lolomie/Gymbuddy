@@ -19,7 +19,7 @@ python server.py grant
 uvicorn server:app --host 127.0.0.1 --no-access-log
 ```
 
-Tests benutzen temporäre Datenbanken. Für jeden weiteren Testnutzer einen eigenen Code erzeugen. Nur verifizierten volljährigen Testern persönlich übergeben. Er gilt einmalig 30 Minuten. Für erneuten Zugang nach Identitätsprüfung `python server.py grant UUID` mit der bestehenden Nutzer-ID. Anmeldung ersetzt die vorherige Sitzung, maximal sieben Tage gültig. App hält den Bearer im Arbeitsspeicher. Nach Prozessende ist ein neuer Zugangscode erforderlich. Keine Mail-Weiterleitung, kein OAuth-Redirect. Freundescodes separat in der App erzeugen.
+Tests benutzen temporäre Datenbanken. Für jeden weiteren Testnutzer einen eigenen Code erzeugen. Nur verifizierten volljährigen Testern persönlich übergeben. Er gilt einmalig 30 Minuten. Für erneuten Zugang nach Identitätsprüfung `python server.py grant UUID` mit der bestehenden Nutzer-ID. Anmeldung ersetzt die vorherige Sitzung, maximal sieben Tage gültig. Die App hält den Bearer standardmäßig zusätzlich verschlüsselt im No-Backup-Verzeichnis des Geräts (Android-Keystore, AES-GCM, an den Endpunkt gebunden). Nur beim ausdrücklichen Öffnen von CREW wird die Sitzung vom Server erneut geprüft; keine automatische Anmeldung oder Netzwerkabfrage beim App-Start. Nach spätestens sieben Tagen wird ein neuer Zugangscode benötigt. Abmeldung/Kontolöschung bzw. HTTP 401 entfernt den lokalen Schlüssel und Chiffretext; eine rein lokale Abmeldung kann eine nicht widerrufene Server-Sitzung bis zum Ablauf bestehen lassen. Keine Mail-Weiterleitung, kein OAuth-Redirect. Freundescodes separat in der App erzeugen.
 
 ## Android und Betrieb
 

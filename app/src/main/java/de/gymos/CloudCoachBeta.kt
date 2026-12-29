@@ -518,32 +518,39 @@ internal class CloudCoachBeta(
         }
     }
 
-    suspend fun explain(answer: Answer, style: String): String? {
-        if (!configured || blocked.get() || status.value != CloudCoachBetaStatus.ENABLED) return null
+    suspend fun explain(
+        answer: Answer,
+        style: String,
+        stillSelected: () -> Boolean = { true },
+    ): String? {
+        if (!configured || blocked.get() || status.value != CloudCoachBetaStatus.ENABLED ||
+            !stillSelected()) return null
         val payload = answer.cloudCoachBetaRequest(style) ?: return null
         return requestLock.withLock {
-            if (blocked.get() || status.value != CloudCoachBetaStatus.ENABLED) return@withLock null
+            if (blocked.get() || status.value != CloudCoachBetaStatus.ENABLED || !stillSelected())
+                return@withLock null
             coroutineScope {
                 val task = async(start = CoroutineStart.LAZY) {
                     val record = read()
-                    if (record?.status != CloudCoachBetaStatus.ENABLED || blocked.get()) null
+                    if (record?.status != CloudCoachBetaStatus.ENABLED || blocked.get() ||
+                        !stillSelected()) null
                     else withTimeoutOrNull(BETA_TIMEOUT_MS) {
                         try {
-                            gateway.ask(record.token, payload)
+                            if (!stillSelected()) null else gateway.ask(record.token, payload)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
                             null
                         }
-                    }?.takeIf { !blocked.get() && status.value == CloudCoachBetaStatus.ENABLED }
+                    }?.takeIf { !blocked.get() && status.value == CloudCoachBetaStatus.ENABLED && stillSelected() }
                 }
                 synchronized(activeJobs) {
-                    if (blocked.get()) task.cancel() else activeJobs.add(task)
+                    if (blocked.get() || !stillSelected()) task.cancel() else activeJobs.add(task)
                 }
                 try {
                     task.await()?.trim()?.takeIf {
                         !blocked.get() && status.value == CloudCoachBetaStatus.ENABLED &&
-                            it.isNotBlank() && it.length <= 1_500
+                            stillSelected() && it.isNotBlank() && it.length <= 1_500
                     }
                 } catch (e: CancellationException) {
                     currentCoroutineContext().ensureActive()

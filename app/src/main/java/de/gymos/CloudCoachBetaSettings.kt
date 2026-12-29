@@ -40,7 +40,7 @@ internal fun CloudCoachBetaSettings(
                 else -> "Aus"
             }
         )
-        Hint("Optionale KI-Einordnung, kein Nutzerkonto nötig. Dein Offline-Coach bleibt immer verfügbar.")
+        Hint("Optionale KI-Einordnung ohne Nutzerkonto. Beim App-Start bleibt Cloud-KI aus; dein Zugang bleibt freigegeben.")
         if (!access.configured) {
             Hint("Dieser Build hat keinen Cloud-Endpunkt.")
             return@Column
@@ -91,7 +91,7 @@ internal fun CloudCoachBetaSettings(
                         notice = ""
                         scope.launch {
                             if (!access.verify()) notice = "Noch nicht freigegeben oder nicht erreichbar."
-                            else onSelectedChange(true)
+                            else notice = "Zugang bestätigt. Wähle Cloud-KI verwenden, wenn du online fragen möchtest."
                         }
                     }
                     TextButton(
@@ -141,12 +141,12 @@ internal fun CloudCoachBetaSettings(
                     scope.launch {
                         if (!access.enroll(code, consentAccepted = true)) notice =
                             "Einladung nicht bestätigt. Bitte Zugang prüfen oder einen gültigen Code verwenden."
-                        else onSelectedChange(true)
+                        else notice = "Einladung bestätigt. Wähle Cloud-KI verwenden, wenn du online fragen möchtest."
                     }
                     Unit
                 }
                 if (status == CloudCoachBetaStatus.OFF)
-                    Primary("Cloud-KI aktivieren", enabled = ready, action = activate)
+                    Primary("Cloud-Zugang freischalten", enabled = ready, action = activate)
                 else
                     OutlinedButton(
                         onClick = activate,

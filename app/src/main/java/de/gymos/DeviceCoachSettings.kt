@@ -15,7 +15,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 @Composable
-fun DeviceCoachSettings(onLocalPreferenceChanged: () -> Unit = {}) {
+fun DeviceCoachSettings(onLocalPreferenceChanged: (Boolean) -> Unit) {
     val context = LocalContext.current
     val device = remember(context) { DeviceCoach.get(context) }
     val state by device.state.collectAsState()
@@ -24,7 +24,10 @@ fun DeviceCoachSettings(onLocalPreferenceChanged: () -> Unit = {}) {
     var showInfo by remember { mutableStateOf(false) }
     var openError by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null && importer?.isActive != true) importer = scope.launch { device.importModel(uri) }
+        if (uri != null && importer?.isActive != true) {
+            onLocalPreferenceChanged(false)
+            importer = scope.launch { device.importModel(uri) }
+        }
     }
     Panel {
         Heading("Geräte-KI")
@@ -40,12 +43,11 @@ fun DeviceCoachSettings(onLocalPreferenceChanged: () -> Unit = {}) {
                 } ?: run {
                     if (state.installed) {
                         Toggle("Geräte-KI bevorzugen", state.enabled) {
-                            onLocalPreferenceChanged()
-                            device.setEnabled(it)
+                            onLocalPreferenceChanged(it)
                         }
                         Hint("Geräte-KI sendet nichts an die Cloud. Beim Wechsel bleibt die belegte Offline-Antwort aktiv, bis du Cloud-KI ausdrücklich auswählst.")
                         if (!state.busy) Confirm("Modell entfernen", "Nur das heruntergeladene KI-Modell und seinen Cache löschen? Deine Trainingsdaten bleiben erhalten.") {
-                            onLocalPreferenceChanged()
+                            onLocalPreferenceChanged(false)
                             scope.launch { device.removeModel() }
                         }
                     } else {

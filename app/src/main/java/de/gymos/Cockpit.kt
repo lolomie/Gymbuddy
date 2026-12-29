@@ -155,15 +155,16 @@ fun WeekStrip(stats: Analysis) {
     val accent = Accent
     val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val availableWidth = maxWidth
         // Never fit seven tiny, clipped day cells into a narrow panel at high font scale.
         val columns = when {
-            fontScale >= 1.8f && maxWidth < 320.dp -> 3
-            fontScale > 1.25f || maxWidth < 280.dp -> 4
+            fontScale >= 1.8f && availableWidth < 320.dp -> 3
+            fontScale > 1.25f || availableWidth < 280.dp -> 4
             else -> 7
         }
         val circle = if (fontScale > 1.25f) 42.dp else 32.dp
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (fontScale > 1.25f || maxWidth < 260.dp) {
+            if (fontScale > 1.25f || availableWidth < 260.dp) {
                 Label("Diese Woche")
                 Hint("${stats.count} / $goal Einheiten")
             } else {

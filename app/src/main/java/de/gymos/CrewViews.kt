@@ -54,7 +54,7 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
     var plan by remember { mutableStateOf<String?>(null) }
     var tick by remember { mutableLongStateOf(Instant.now().epochSecond) }
     DisposableEffect(Unit) { onDispose { client.clearPhoto() } }
-    LaunchedEffect(Unit) { if (state.connected) client.run("feed") }
+    LaunchedEffect(Unit) { client.open() }
     LaunchedEffect(state.connected) {
         if (!state.connected) {
             audienceOpen = false
@@ -81,12 +81,21 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
             Hint(
                 "Private Beta für Erwachsene. Nur ausgewählte Beiträge gehen an den Server. Keine automatische Übertragung deines Trainings. Fotos sind in der Online-Testversion standardmäßig nicht freigegeben."
             )
-            Field("Anzeigename", name) { name = it.take(32) }
-            Field("Einmaliger Zugangscode", code) { code = it.trim() }
-            Primary("Mit CREW verbinden", !state.busy && code.isNotBlank() && name.isNotBlank()) {
-                client.run("login", JSONObject().put("name", name).put("code", code)) {
-                    code = ""
-                    name = ""
+            if (state.busy) {
+                Hint("Dein Zugang wird geprüft.")
+            } else if (state.localSession) {
+                Primary("Zugang erneut prüfen") { client.open() }
+                Confirm("Lokal abmelden", "Nur den Gerätezugang entfernen? Die Server-Sitzung kann bis zu sieben Tage bestehen bleiben.") {
+                    client.forget { c.stopCrewPush(); close() }
+                }
+            } else {
+                Field("Anzeigename", name) { name = it.take(32) }
+                Field("Einmaliger Zugangscode", code) { code = it.trim() }
+                Primary("Mit CREW verbinden", code.isNotBlank() && name.isNotBlank()) {
+                    client.run("login", JSONObject().put("name", name).put("code", code)) {
+                        code = ""
+                        name = ""
+                    }
                 }
             }
             Action("Weiter offline", close)
@@ -101,7 +110,8 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
             Heading(page?.optString("name") ?: "Konto")
             PushSettings(client)
             Hint(
-                "Einmalcode beim Betreiber anfordern, um dich erneut anzumelden. Die Sitzung bleibt nur im Arbeitsspeicher."
+                if (state.sessionSaved) "Der sichere Zugang bleibt bis zu sieben Tage auf diesem Gerät. Nur beim Öffnen von CREW wird er geprüft; nach Ablauf ist ein neuer Zugangscode nötig."
+                else "Der Zugang konnte nicht dauerhaft gespeichert werden. Nach dem Schließen ist ein neuer Zugangscode nötig."
             )
             Action("Eigene Beiträge exportieren") {
                 client.run("export") { c.sendJson(it.toString(), vm) }
@@ -121,10 +131,8 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
                     close()
                 }
             }
-            Action("Lokal trennen") {
-                c.stopCrewPush()
-                client.forget()
-                close()
+            Confirm("Lokal abmelden", "Nur den Gerätezugang entfernen? Die Server-Sitzung kann bis zu sieben Tage bestehen bleiben.") {
+                client.forget { c.stopCrewPush(); close() }
             }
         } else if (tab == "Freunde") {
             Primary("Einladung erstellen", !state.busy) { client.run("invite") }

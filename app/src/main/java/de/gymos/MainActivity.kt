@@ -71,9 +71,29 @@ object Storage {
 internal val onlineCoachKey = booleanPreferencesKey("onlineCoachOwnerV1")
 private val betaCoachSelectedKey = booleanPreferencesKey("cloudCoachSelectedV1")
 
+internal enum class CoachSource { OFFLINE, DEVICE, CLOUD_BETA, CLOUD_OWNER }
+
+/** Capture the revision at the user's question, not when a response happens to arrive. */
+internal data class CoachChoice(val source: CoachSource, val revision: Long = 0)
+
+internal fun CoachChoice.canSupplement(
+    current: CoachChoice,
+    paused: Boolean,
+    deviceEnabled: Boolean,
+    betaReady: Boolean,
+    ownerReady: Boolean,
+    resetting: Boolean,
+): Boolean =
+    this == current && !resetting && when (source) {
+        CoachSource.OFFLINE -> false
+        CoachSource.DEVICE -> deviceEnabled
+        CoachSource.CLOUD_BETA -> !paused && !deviceEnabled && betaReady
+        CoachSource.CLOUD_OWNER -> !paused && !deviceEnabled && ownerReady
+    }
+
 @HiltViewModel
 class GymViewModel @Inject constructor(val store: Store) : ViewModel() {
-    internal val crew by lazy { CrewClient(viewModelScope) }
+    internal val crew by lazy { CrewClient(viewModelScope, vault = AndroidCrewSessionVault(store.context)) }
     internal val showCrew = MutableStateFlow(false)
     val incoming = MutableStateFlow<String?>(null)
     val destination = MutableStateFlow("")
@@ -84,74 +104,188 @@ class GymViewModel @Inject constructor(val store: Store) : ViewModel() {
             .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     internal val cloudCoachBeta by lazy { CloudCoachBeta(store.context) }
-    private val pauseNetworkCoach = MutableStateFlow(false)
+    private val deviceCoach = DeviceCoach.get(store.context)
+    private val pauseNetworkCoach = MutableStateFlow(true)
     private val coachAccess = CoachOwnerAccess(store.context)
     val coachFingerprint = coachAccess.fingerprint
     val coachAccessBusy = MutableStateFlow(false)
+    private val mutableCoachChoice = MutableStateFlow(
+        CoachChoice(if (deviceCoach.state.value.enabled) CoachSource.DEVICE else CoachSource.OFFLINE)
+    )
+    internal val coachChoice = mutableCoachChoice.asStateFlow()
+    @Volatile private var resettingCoach = false
+    private var resetGeneration = 0L
 
     init {
+        // Only reload local credentials. A fresh process always starts with the local
+        // device or deterministic coach. Cloud authorization is remembered encrypted,
+        // but the source is deliberately selected again; no background registration.
         if (onlineCoachConfigured) viewModelScope.launch {
             coachAccess.reload()
             cloudCoachBeta.reload()
         }
     }
 
-    val onlineCoachEnabled = combine(store.context.preferences.data, coachFingerprint, pauseNetworkCoach) { prefs, fingerprint, paused ->
-        !paused && onlineCoachConfigured && fingerprint != null && prefs[onlineCoachKey] == true
-    }.catch { if (it is java.io.IOException) emit(false) else throw it }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    private fun chooseSource(source: CoachSource): CoachChoice {
+        pauseNetworkCoach.value = source !in setOf(CoachSource.CLOUD_BETA, CoachSource.CLOUD_OWNER)
+        val choice = CoachChoice(source, mutableCoachChoice.value.revision + 1)
+        mutableCoachChoice.value = choice
+        return choice
+    }
 
-    val cloudCoachSelected = combine(store.context.preferences.data, cloudCoachBeta.status, pauseNetworkCoach) { prefs, status, paused ->
-        !paused && onlineCoachConfigured && status == CloudCoachBetaStatus.ENABLED && prefs[betaCoachSelectedKey] == true
-    }.catch { if (it is java.io.IOException) emit(false) else throw it }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
-
-    fun setCloudCoachSelected(enabled: Boolean) {
-        viewModelScope.launch {
-            store.context.preferences.edit { prefs ->
-                prefs[betaCoachSelectedKey] = enabled && cloudCoachBeta.status.value == CloudCoachBetaStatus.ENABLED
-                if (enabled) prefs[onlineCoachKey] = false
-            }
+    private suspend fun clearLegacyCloudSelections() {
+        store.context.preferences.edit {
+            it.remove(onlineCoachKey)
+            it.remove(betaCoachSelectedKey)
+            it.remove(booleanPreferencesKey("onlineCoach"))
         }
     }
 
-    // Explicit local selection never silently restores a previously used network mode.
-    fun pauseAllCloudCoaches() {
-        pauseNetworkCoach.value = true
+    private fun clearLegacyCloudSelectionsAsync() {
         viewModelScope.launch {
             try {
-                store.context.preferences.edit {
-                    it[betaCoachSelectedKey] = false
-                    it[onlineCoachKey] = false
-                }
-                pauseNetworkCoach.value = false
+                clearLegacyCloudSelections()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                message.value = "Cloud-KI bleibt vorsichtshalber deaktiviert."
+                // Source selection is session-local; old persisted flags are never read.
             }
         }
     }
 
-    internal suspend fun resetAllCoachData() {
-        pauseNetworkCoach.value = true
-        store.context.preferences.edit { it.remove(betaCoachSelectedKey) }
-        if (!cloudCoachBeta.revoke()) message.value = "Cloud-KI lokal aus; Serverwiderruf kann online wiederholt werden."
-        forgetCoachAccess()
-        DeviceCoach.get(store.context).removeModel()
-        pauseNetworkCoach.value = false
+    private fun canSupplement(choice: CoachChoice): Boolean =
+        choice.canSupplement(
+            mutableCoachChoice.value,
+            pauseNetworkCoach.value,
+            deviceCoach.state.value.enabled,
+            onlineCoachConfigured && cloudCoachBeta.status.value == CloudCoachBetaStatus.ENABLED,
+            onlineCoachConfigured && coachFingerprint.value != null,
+            resettingCoach,
+        )
+
+    /** This gate is synchronous on the UI/ViewModel path, not a lagging combined preference flow. */
+    private fun prepareCloudChoice(): Boolean {
+        if (resettingCoach || !onlineCoachConfigured) return false
+        if (deviceCoach.state.value.busy) {
+            message.value = "Geräte-KI arbeitet noch. Beende die Aktion vor dem Cloud-Wechsel."
+            return false
+        }
+        // Block and cancel any previous source before allowing an explicit cloud choice.
+        chooseSource(CoachSource.OFFLINE)
+        deviceCoach.setEnabled(false)
+        if (deviceCoach.state.value.enabled) {
+            message.value = "Geräte-KI konnte noch nicht deaktiviert werden."
+            return false
+        }
+        return true
     }
 
-    internal fun personalCoachEngine() = configuredOnlineCoach(coachAccess)
+    fun setCloudCoachSelected(enabled: Boolean) {
+        if (!enabled) {
+            if (mutableCoachChoice.value.source == CoachSource.CLOUD_BETA)
+                chooseSource(CoachSource.OFFLINE)
+            return
+        }
+        if (!onlineCoachConfigured || cloudCoachBeta.status.value != CloudCoachBetaStatus.ENABLED ||
+            !prepareCloudChoice()) return
+        chooseSource(CoachSource.CLOUD_BETA)
+        clearLegacyCloudSelectionsAsync()
+    }
+
+    fun selectDeviceCoach(enabled: Boolean) {
+        if (resettingCoach) return
+        if (enabled && deviceCoach.state.value.busy) {
+            message.value = "Geräte-KI arbeitet noch."
+            return
+        }
+        // Switching to either local mode is an immediate, authoritative cloud opt-out.
+        chooseSource(CoachSource.OFFLINE)
+        deviceCoach.setEnabled(enabled)
+        if (enabled && deviceCoach.state.value.enabled) chooseSource(CoachSource.DEVICE)
+        clearLegacyCloudSelectionsAsync()
+    }
+
+    internal suspend fun resetAllCoachData() {
+        // Disable first, even if a model import/generation or enrollment is in progress.
+        resettingCoach = true
+        resetGeneration++
+        chooseSource(CoachSource.OFFLINE)
+        deviceCoach.setEnabled(false)
+        try {
+            // Complete each independent deletion even if another local action failed.
+            var pending = false
+            try {
+                clearLegacyCloudSelections()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                pending = true
+            }
+            try {
+                coachAccess.forget()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                pending = true
+            }
+            try {
+                if (!cloudCoachBeta.revoke()) pending = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                pending = true
+            }
+            try {
+                if (!deviceCoach.removeModel()) pending = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                pending = true
+            }
+            if (pending) message.value =
+                "Coach deaktiviert. Ausstehenden Cloud-Widerruf oder die lokale Modelllöschung bitte prüfen."
+        } finally {
+            chooseSource(CoachSource.OFFLINE)
+            resettingCoach = false
+        }
+    }
+
+    internal suspend fun explainCoach(choice: CoachChoice, answer: Answer, a: Analysis): String? {
+        if (!canSupplement(choice)) return null
+        return try {
+            val text = when (choice.source) {
+                CoachSource.OFFLINE -> null
+                CoachSource.DEVICE -> deviceCoach.explain(answer, a.data)
+                CoachSource.CLOUD_BETA ->
+                    cloudCoachBeta.explain(answer, a.data.options.persona) { canSupplement(choice) }
+                CoachSource.CLOUD_OWNER -> {
+                    val payload = answer.coachRequest(a.data) ?: return null
+                    val token = coachAccess.token() ?: return null
+                    // Keystore access suspended; recheck current choice just before HTTPS.
+                    if (!canSupplement(choice)) return null
+                    withTimeoutOrNull(5_000L) { CoachHttps(BuildConfig.COACH_URL, token).explain(payload) }
+                }
+            }
+            text?.trim()?.takeIf { canSupplement(choice) && it.isNotBlank() && it.length <= 1_500 }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     fun makeCoachAccess() {
-        if (!onlineCoachConfigured || coachAccessBusy.value) return
+        if (!onlineCoachConfigured || coachAccessBusy.value || resettingCoach) return
         coachAccessBusy.value = true
+        val generation = resetGeneration
+        if (mutableCoachChoice.value.source == CoachSource.CLOUD_OWNER) chooseSource(CoachSource.OFFLINE)
         viewModelScope.launch {
             try {
-                store.context.preferences.edit { it[onlineCoachKey] = false }
+                clearLegacyCloudSelections()
+                if (resettingCoach || generation != resetGeneration) return@launch
                 coachAccess.create()
-                message.value = "Persönlichen Freischaltcode kopieren und beim Besitzer des Endpunkts freigeben lassen."
+                if (resettingCoach || generation != resetGeneration) coachAccess.forget()
+                else message.value = "Persönlichen Freischaltcode kopieren und beim Besitzer des Endpunkts freigeben lassen."
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -163,28 +297,32 @@ class GymViewModel @Inject constructor(val store: Store) : ViewModel() {
     }
 
     fun setOnlineCoach(enabled: Boolean) {
-        if (coachAccessBusy.value) return
+        if (!enabled) {
+            if (mutableCoachChoice.value.source == CoachSource.CLOUD_OWNER)
+                chooseSource(CoachSource.OFFLINE)
+            return
+        }
+        if (coachAccessBusy.value || !prepareCloudChoice()) return
         coachAccessBusy.value = true
+        val attempt = mutableCoachChoice.value
         viewModelScope.launch {
             try {
-                if (!enabled) {
-                    store.context.preferences.edit { it[onlineCoachKey] = false }
-                    return@launch
-                }
+                clearLegacyCloudSelections()
                 val fingerprint = coachFingerprint.value
-                val token = if (onlineCoachConfigured) coachAccess.token() else null
+                val token = coachAccess.token()
+                if (mutableCoachChoice.value != attempt || resettingCoach || deviceCoach.state.value.enabled)
+                    return@launch
                 val verified = token != null && CoachHttps(BuildConfig.COACH_URL, token).verifyOwner()
+                if (mutableCoachChoice.value != attempt || resettingCoach || deviceCoach.state.value.enabled)
+                    return@launch
                 val ready = verified && fingerprint != null && fingerprint == coachFingerprint.value
-                store.context.preferences.edit {
-                    it[onlineCoachKey] = ready
-                    if (ready) it[betaCoachSelectedKey] = false
-                }
-                if (!ready) message.value = "Persönlicher Testzugang noch nicht freigegeben oder nicht erreichbar. Lokal weiter."
+                if (ready) chooseSource(CoachSource.CLOUD_OWNER)
+                else message.value = "Persönlicher Testzugang noch nicht freigegeben oder nicht erreichbar. Lokal weiter."
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                store.context.preferences.edit { it[onlineCoachKey] = false }
-                message.value = "Persönlicher Testzugang nicht erreichbar. Lokal weiter."
+                if (mutableCoachChoice.value == attempt)
+                    message.value = "Persönlicher Testzugang nicht erreichbar. Lokal weiter."
             } finally {
                 coachAccessBusy.value = false
             }
@@ -192,15 +330,13 @@ class GymViewModel @Inject constructor(val store: Store) : ViewModel() {
     }
 
     internal suspend fun forgetCoachAccess() {
-        store.context.preferences.edit {
-            it.remove(onlineCoachKey)
-            it.remove(booleanPreferencesKey("onlineCoach"))
-        }
+        clearLegacyCloudSelections()
         coachAccess.forget()
     }
 
     fun removeCoachAccess() {
-        if (coachAccessBusy.value) return
+        if (coachAccessBusy.value || resettingCoach) return
+        if (mutableCoachChoice.value.source == CoachSource.CLOUD_OWNER) chooseSource(CoachSource.OFFLINE)
         coachAccessBusy.value = true
         viewModelScope.launch {
             try {
