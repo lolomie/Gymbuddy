@@ -172,12 +172,29 @@ public struct GymSnapshot: Codable, Equatable, Sendable {
     public var sets: [WorkoutSet]
     public var goals: [UserGoal]
     public var light: Bool
+    public var cardio: [CardioSession]
 
     public init(exercises: [Exercise] = [], plans: [WorkoutPlan] = [], days: [WorkoutPlanDay] = [],
                 targets: [WorkoutPlanExercise] = [], sessions: [WorkoutSession] = [], moves: [WorkoutSessionExercise] = [],
-                sets: [WorkoutSet] = [], goals: [UserGoal] = [], light: Bool = false) {
+                sets: [WorkoutSet] = [], goals: [UserGoal] = [], light: Bool = false, cardio: [CardioSession] = []) {
         self.exercises = exercises; self.plans = plans; self.days = days; self.targets = targets
-        self.sessions = sessions; self.moves = moves; self.sets = sets; self.goals = goals; self.light = light
+        self.sessions = sessions; self.moves = moves; self.sets = sets; self.goals = goals; self.light = light; self.cardio = cardio
+    }
+
+    // Existing v1 native snapshots and Android v4 training-core imports have no cardio field.
+    // GymBackup verifies the exact version-specific shape before decoding.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.exercises = try c.decode([Exercise].self, forKey: .exercises)
+        self.plans = try c.decode([WorkoutPlan].self, forKey: .plans)
+        self.days = try c.decode([WorkoutPlanDay].self, forKey: .days)
+        self.targets = try c.decode([WorkoutPlanExercise].self, forKey: .targets)
+        self.sessions = try c.decode([WorkoutSession].self, forKey: .sessions)
+        self.moves = try c.decode([WorkoutSessionExercise].self, forKey: .moves)
+        self.sets = try c.decode([WorkoutSet].self, forKey: .sets)
+        self.goals = try c.decode([UserGoal].self, forKey: .goals)
+        self.light = try c.decode(Bool.self, forKey: .light)
+        self.cardio = try c.decodeIfPresent([CardioSession].self, forKey: .cardio) ?? []
     }
 
     public var live: WorkoutSession? { sessions.first { $0.end == nil } }

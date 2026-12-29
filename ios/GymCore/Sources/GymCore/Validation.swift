@@ -20,7 +20,7 @@ public extension GymSnapshot {
     /// Validate complete transactions before making any local persistence changes.
     func validated() throws -> GymSnapshot {
         for ids in [exercises.map(\.id), plans.map(\.id), days.map(\.id), targets.map(\.id),
-                    sessions.map(\.id), moves.map(\.id), sets.map(\.id)] {
+                    sessions.map(\.id), moves.map(\.id), sets.map(\.id), cardio.map(\.id)] {
             guard unique(ids) && ids.allSatisfy(validID) else { throw GymCoreError.invalid("Duplicate or invalid stable ID") }
         }
         let exerciseIDs = Set(exercises.map(\.id))
@@ -62,6 +62,7 @@ public extension GymSnapshot {
         guard goals.count <= 1 && goals.allSatisfy({ $0.id == 1 && (1...14).contains($0.weekly) }) else {
             throw GymCoreError.invalid("Weekly goal")
         }
+        guard cardio.allSatisfy(\.isValid) else { throw GymCoreError.invalid("Cardio session") }
         return self
     }
 }
