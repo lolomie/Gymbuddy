@@ -1,7 +1,7 @@
 name: GYM.OS v14 coach, pilot and resource validation
 on:
   push:
-    branches: [v14-coach-validation-20261229]
+    branches: [v14-pilot-coach-validation-20261229]
 permissions:
   contents: read
 jobs:
