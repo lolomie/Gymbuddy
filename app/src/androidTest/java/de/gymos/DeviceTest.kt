@@ -493,7 +493,10 @@ class NavigationTest {
             compose.onNodeWithText("Schließe ein Training", substring = true).assertExists()
             compose.onNodeWithText("Verlauf").performClick()
             compose.onNodeWithText("Hier beginnt dein Verlauf.").assertExists()
-            compose.onNodeWithText("Mo").assertExists()
+            compose.onNodeWithContentDescription("Montag,", substring = true)
+                .assert(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.StateDescription))
+                .performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Mo", useUnmergedTree = true).assertIsDisplayed()
             compose.onNodeWithText("Heute").performClick()
         }
         compose.onNodeWithText("Freies Training starten").performScrollTo().performClick()
