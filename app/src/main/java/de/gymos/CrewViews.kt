@@ -38,8 +38,7 @@ import org.json.JSONObject
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun CrewScreen(a: Analysis, vm: GymViewModel, close: () -> Unit) {
-    val client = vm.crew
+internal fun CrewScreen(a: Analysis, vm: GymViewModel, client: CrewClient = vm.crew, close: () -> Unit) {
     val state by client.state.collectAsState()
     val c = LocalContext.current
     var name by remember { mutableStateOf("") }
