@@ -1,0 +1,69 @@
+name: GYM.OS disposable emulator smoke
+# One explicitly selected validation branch only; never runs on production pushes.
+on:
+  push:
+    branches: [v5-emulator-smoke-20261229]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: gymos-disposable-emulator-smoke
+  cancel-in-progress: true
+jobs:
+  synthetic-device:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Require Linux Android hardware acceleration
+        run: |
+          test -c /dev/kvm || { echo "::error::This runner lacks /dev/kvm; stop rather than running slow software emulation."; exit 1; }
+          # Ephemeral runner only, without modifying host policy or any user computer.
+          sudo chmod a+rw /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+      - name: Prepare disposable Android SDK and AVD
+        run: |
+          set -euo pipefail
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          avdmanager="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
+          test -x "$sdkmanager" && test -x "$avdmanager"
+          # Standard Android SDK packages only; no model, Google account or user APK.
+          "$sdkmanager" --install "platform-tools" "platforms;android-36" "build-tools;35.0.0" "emulator" "system-images;android-35;google_apis;x86_64"
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+          printf 'no\n' | "$avdmanager" create avd --force --name gymos-ci --package "system-images;android-35;google_apis;x86_64" --device pixel_6
+      - name: Compile fresh standard APK and verify no Internet permission
+        run: |
+          ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions app/build/outputs/apk/debug/app-debug.apk | tee "$RUNNER_TEMP/gymos-permissions.log"
+          ! grep -F 'android.permission.INTERNET' "$RUNNER_TEMP/gymos-permissions.log"
+      - name: Run existing synthetic backup, migration and design/accessibility tests
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          "$ANDROID_HOME/emulator/emulator" -avd gymos-ci -no-window -no-audio -no-snapshot -wipe-data -no-boot-anim -gpu swiftshader_indirect -accel on -memory 2048 >"$RUNNER_TEMP/gymos-emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'adb emu kill >/dev/null 2>&1 || true; kill "$emulator_pid" 2>/dev/null || true' EXIT
+          timeout 240 adb wait-for-device
+          timeout 240 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'
+          adb shell input keyevent 82
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb install app/build/outputs/apk/debug/app-debug.apk
+          adb install app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          adb shell pm clear de.gymos
+          tests="de.gymos.DatabaseTest#publishedDownloadsBackup,de.gymos.DatabaseTest#offlineLifecycleAndRestore,de.gymos.DatabaseTest#versionTwoAndInterruptedRestore,de.gymos.DesignAccessibilityDeviceTest#largeFontWeekAndWrappedChoicesExposeReadableStatus,de.gymos.NavigationTest#fullCoachSentence,de.gymos.NavigationTest#compactAndWideLayout"
+          timeout 720 adb shell am instrument -w -e class "$tests" de.gymos.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/gymos-test.log"
+          # am instrument may report test failure with exit code zero; require all six successes.
+          grep -E '^OK \(6 tests\)' "$RUNNER_TEMP/gymos-test.log"
+          ! grep -E 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed|INSTRUMENTATION_ABORTED' "$RUNNER_TEMP/gymos-test.log"
+      # No model weights, user credentials, signing secrets, uploaded APKs/screenshots, or production endpoints.
