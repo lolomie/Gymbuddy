@@ -1,0 +1,156 @@
+name: Local workerd SQLite Coach QA (synthetic)
+on:
+  push:
+    branches:
+      - coach-do-local-validation-20261229
+    paths:
+      - '.github/workflows/coach-do-local-validation.yml'
+permissions: {}
+jobs:
+  local-do:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.12.0'
+      - name: Fetch exact reviewed public source and pin local simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          lab="$RUNNER_TEMP/coach-do-local-qa"
+          mkdir -p "$lab/home" "$lab/source"
+          git -C "$lab/source" init -q
+          git -C "$lab/source" fetch --no-tags --depth=1 https://github.com/lolomie/Gymbuddy.git 7de11748bd0686a556a5d0e221f5b09cbf9619c3
+          git -C "$lab/source" checkout --detach FETCH_HEAD
+          test "$(git -C "$lab/source" rev-parse HEAD)" = 7de11748bd0686a556a5d0e221f5b09cbf9619c3
+          cd "$lab"
+          printf '%s\n' '{"name":"coach-local-qa","private":true,"type":"module","dependencies":{"miniflare":"5.20261217.1"}}' > package.json
+          env -i HOME="$lab/home" PATH="$PATH" NPM_CONFIG_USERCONFIG=/dev/null npm install --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+          node --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+          import fs from "node:fs";
+          const p=JSON.parse(fs.readFileSync("package-lock.json","utf8")).packages;
+          for(const [name,version,integrity] of [
+            ["miniflare","5.20261217.1","sha512-xNIKST4w1j9IE/NVn+WCTErvaoPL7MhU+SWT/yEg04roRe7DhbwrS7dktBoX7RAMH5Sl4kdO/uX1edZnnQNAQQ=="],
+            ["workerd","1.20261217.1","sha512-J39scuU5NNaULJ3AeKl3zziWCGkP/hnKg3z5qUtukfPp/3rZoQpOyrDkc9y7FAEOPKvkP5t5A2bWP7WimtyNhg=="],
+            ["@cloudflare/workerd-linux-64","1.20261217.1","sha512-6ireDdUoF4mykvpddXSOxGRAnsYAAtEHTNhKgM5fJOinZalq27RsMBib6pkKtEIhhsrECpRr3kO/T/fe/hOEWA=="]
+          ]){const x=p["node_modules/"+name];assert.equal(x.version,version);assert.equal(x.integrity,integrity);console.log(name,version,"integrity OK");}
+          JS
+          test -x "$lab/node_modules/@cloudflare/workerd-linux-64/bin/workerd"
+      - name: Test real local SQLite DO and locked endpoint without network
+        shell: bash
+        run: |
+          set -euo pipefail
+          lab="$RUNNER_TEMP/coach-do-local-qa"
+          cd "$lab"
+          # The test-only RPC harness is generated inside the disposable runner, never committed as a Worker entrypoint.
+          cat > source/coach-public-prototype/local-qa-worker.mjs <<'JS'
+          import production,{CoachQuota} from "./worker.mjs";
+          import {DurableObject} from "cloudflare:workers";
+          export {CoachQuota};
+          export class RollbackProbe extends DurableObject {
+            constructor(ctx,env){super(ctx,env);this.storage=ctx.storage;this.storage.sql.exec("CREATE TABLE IF NOT EXISTS qa (v INTEGER)");}
+            run(){
+              let caught=false;
+              try{this.storage.transactionSync(()=>{this.storage.sql.exec("INSERT INTO qa VALUES(42)");throw Error("synthetic rollback");});}catch{caught=true;}
+              const rows=this.storage.sql.exec("SELECT COUNT(*) AS n FROM qa").toArray();
+              return {caught,rows:rows[0].n};
+            }
+          }
+          export default {
+            async fetch(req,env,ctx){
+              const path=new URL(req.url).pathname;
+              if(path!=="/__local_qa")return production.fetch(req,env,ctx);
+              if(env.LOCAL_TEST_ONLY!=="true"||req.method!=="POST")return new Response(null,{status:404});
+              const b=await req.json();
+              if(b.method==="rollback")return Response.json(await env.ROLLBACK.getByName("synthetic").run());
+              if(!["global","neurons","rotation"].includes(b.scope)||!["issueChallenge","claimChallenge","enroll","verify","claim","rotate","revoke"].includes(b.method)||!Array.isArray(b.args))return new Response(null,{status:400});
+              const stub=env.COACH_QUOTA.getByName("synthetic-"+b.scope);
+              return Response.json(await stub[b.method](...b.args));
+            }
+          };
+          JS
+          cat > local-qa.mjs <<'JS'
+          import assert from "node:assert/strict";
+          import fs from "node:fs";
+          import os from "node:os";
+          import path from "node:path";
+          import {Miniflare} from "miniflare";
+          assert.deepEqual(Object.keys(os.networkInterfaces()),["lo"]);
+          assert.notEqual(fs.readlinkSync("/proc/self/ns/net"),process.argv[2]);
+          const DAY=86400000;
+          assert.ok(Date.now()%DAY<DAY-180000,"too near UTC reset for fixed-day suite");
+          const opts={
+            name:"coach-local-qa",scriptPath:path.resolve("source/coach-public-prototype/local-qa-worker.mjs"),modules:true,
+            modulesRules:[{type:"ESModule",include:["**/*.mjs"]}],
+            compatibilityDate:"2026-12-17",host:"127.0.0.1",port:0,cf:false,
+            durableObjects:{COACH_QUOTA:{className:"CoachQuota",useSQLite:true},ROLLBACK:{className:"RollbackProbe",useSQLite:true}},
+            durableObjectsPersist:path.resolve("persist"),
+            bindings:{LOCAL_TEST_ONLY:"true",PUBLIC_COACH_ENABLED:"true",PUBLIC_FREE_CONFIRMED:"true"}
+          };
+          const hash=n=>n.toString(16).padStart(64,"0");
+          let mf;
+          async function start(){mf=new Miniflare(opts);await mf.ready;}
+          async function call(scope,method,...args){
+            const r=await mf.dispatchFetch("http://localhost/__local_qa",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({scope,method,args})});
+            assert.equal(r.status,200,"RPC "+method+" HTTP "+r.status+" "+(r.status!==200?await r.text():""));
+            return r.json();
+          }
+          async function enroll(scope,i){
+            const h=hash(1000+i),n=hash(2000+i);
+            assert.equal((await call(scope,"issueChallenge",h,n)).status,"ok");
+            const proof=await call(scope,"claimChallenge",h,n);assert.ok(proof);
+            assert.equal(await call(scope,"enroll",h,{deviceHash:h,challengeHash:n,expiresAt:proof.expiresAt}),"ok");
+            return h;
+          }
+          try{
+            await start();
+            const r=await mf.dispatchFetch("http://localhost/v1/public-coach",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer gym_public_"+Buffer.alloc(32,42).toString("base64url")},body:JSON.stringify({action:"challenge",consent:"coach-cloud-public-v1",optInConfirmed:true})});
+            assert.equal(r.status,503);assert.equal((await r.json()).error,"disabled");
+            assert.deepEqual(await call("rotation","rollback"),{caught:true,rows:0});
+            console.log("PASS actual locked production endpoint + SQLite transaction rollback");
+            const h=hash(1),n=hash(2);
+            assert.equal((await call("rotation","issueChallenge",h,n)).status,"ok");
+            const proofList=await Promise.all(Array.from({length:10},()=>call("rotation","claimChallenge",h,n)));
+            assert.equal(proofList.filter(Boolean).length,1);
+            const p=proofList.find(Boolean);
+            assert.equal(await call("rotation","enroll",h,{deviceHash:h,challengeHash:n,expiresAt:p.expiresAt-1}),"unauthorized");
+            assert.equal(await call("rotation","enroll",h,{deviceHash:h,challengeHash:n,expiresAt:p.expiresAt}),"ok");
+            assert.equal(await call("rotation","enroll",h,{deviceHash:h,challengeHash:n,expiresAt:p.expiresAt}),"unauthorized");
+            const c=await Promise.all(Array.from({length:10},(_,i)=>call("rotation","claim",h,hash(100+i),50)));
+            assert.equal(c.filter(x=>x==="ok").length,1);
+            const used=hash(100+c.indexOf("ok"));
+            assert.equal(await call("rotation","rotate",h,hash(3)),"ok");
+            assert.equal(await call("rotation","verify",h),"unauthorized");
+            assert.equal(await call("rotation","verify",hash(3)),"ok");
+            assert.equal(await call("rotation","claim",hash(3),used,50),"duplicate");
+            assert.equal(await call("rotation","claim",hash(3),hash(999),50),"rate_limited");
+            console.log("PASS concurrent nonce and claim serialization + rotation quota");
+            const globals=await Promise.all(Array.from({length:100},(_,i)=>enroll("global",i)));
+            const claims=await Promise.all(globals.map((d,i)=>call("global","claim",d,hash(3000+i),50)));
+            assert.equal(claims.filter(x=>x==="ok").length,100);
+            const neurons=await Promise.all(Array.from({length:81},(_,i)=>enroll("neurons",i)));
+            const nn=await Promise.all(neurons.map((d,i)=>call("neurons","claim",d,hash(4000+i),100)));
+            assert.equal(nn.filter(x=>x==="ok").length,80);
+            assert.equal(nn.filter(x=>x==="rate_limited").length,1);
+            console.log("PASS actual SQL atomic 100-request and 8000-neuron reservation limits");
+            await mf.dispose();mf=null;
+            await start(); // new Miniflare instance and workerd process, identical persistent SQLite directory
+            assert.equal(await call("rotation","verify",hash(3)),"ok");
+            assert.equal(await call("rotation","claim",hash(3),used,50),"duplicate");
+            assert.deepEqual(await call("rotation","rollback"),{caught:true,rows:0});
+            assert.equal(await call("global","claim",globals[0],hash(3000),50),"duplicate");
+            const rejected=neurons[nn.indexOf("rate_limited")];
+            assert.equal(await call("neurons","claim",rejected,hash(4999),100),"rate_limited");
+            await new Promise(resolve=>setTimeout(resolve,61000));
+            assert.equal(await call("global","claim",globals[0],hash(3999),50),"rate_limited");
+            assert.equal(await call("rotation","claim",hash(3),hash(999),50),"ok");
+            assert.equal(await call("rotation","revoke",hash(3)),"ok");
+            assert.equal(await call("rotation","verify",hash(3)),"unauthorized");
+            console.log("PASS fresh isolate/workerd restart persistence: global and neuron caps, duplicate nonces, rotation, cooldown and revoke");
+          } finally {if(mf)await mf.dispose();}
+          JS
+          host_ns="$(readlink /proc/self/ns/net)"
+          node_dir="$(dirname "$(command -v node)")"
+          sudo unshare --net -- bash -c 'set -euo pipefail; ip link set lo up; exec setpriv --reuid "$1" --regid "$2" --clear-groups env -i HOME="$3/home" PATH="$4:/usr/bin:/bin" LANG=C.UTF-8 MINIFLARE_WORKERD_PATH="$3/node_modules/@cloudflare/workerd-linux-64/bin/workerd" /usr/bin/timeout --kill-after=5s 240s node "$3/local-qa.mjs" "$5"' _ "$(id -u)" "$(id -g)" "$lab" "$node_dir" "$host_ns"
