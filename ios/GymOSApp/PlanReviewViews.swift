@@ -170,6 +170,9 @@ struct CompletedReviewCard: View {
             Text(review.workingVolumeKg.formatted(.number.locale(locale)) + " kg").font(.largeTitle.weight(.black))
                 .accessibilityIdentifier("review.volume")
             GymHint(title: copy("review.workingVolume"))
+            if review.completedDaySessionIDs.count > 1 {
+                GymHint(title: copy("review.dayVolume") + ": " + review.completedDayVolumeKg.formatted(.number.locale(locale)) + " kg · \(review.completedDaySessionIDs.count) " + copy("review.daySessions"))
+            }
             Text("\(review.confirmedWorkingSets) \(copy("review.workingSets")) · \(review.workingRepetitions) \(copy("workout.reps"))")
             if let improvement = review.positives.first(where: { if case .improvedRepetitions = $0 { return true }; return false }) {
                 Text(positive(improvement)).font(.headline)
@@ -177,6 +180,9 @@ struct CompletedReviewCard: View {
             Divider()
             Text(copy("review.next")).font(.headline).accessibilityAddTraits(.isHeader)
             Text(recommendation(review.recommendation)).font(.body)
+            if let reason = review.projectionReason {
+                GymHint(title: copy("review.noForecastTitle") + ": " + (review.projectionReasonExerciseID.map { name($0) + " · " } ?? "") + projectionReasonText(reason, copy: copy))
+            }
             GymHint(title: copy("review.source"))
             DisclosureGroup(copy("review.details")) { ReviewDetails(review: review, data: data) }
         }
@@ -212,9 +218,12 @@ struct ReviewDetails: View {
                 Text(copy("review.forecast")).font(.headline).accessibilityAddTraits(.isHeader)
                 Text(name(forecast.exerciseID) + " · " + forecast.loadKg.formatted(.number.locale(locale)) + " kg · \(forecast.lowerTotalReps)–\(forecast.upperTotalReps) " + copy("workout.reps"))
                 GymHint(title: copy("review.forecastLimit") + " · \(forecast.sessionIDs.count) " + copy("review.attempts"))
-            } else { GymHint(title: copy("review.noForecast")) }
+            }
             ForEach(review.exercises, id: \.exerciseID) { detail in
                 Text(name(detail.exerciseID)).font(.headline)
+                if let reason = detail.projectionReason {
+                    GymHint(title: copy("review.noForecastTitle") + ": " + projectionReasonText(reason, copy: copy))
+                }
                 if let prior = detail.priorSessionID, let priorSession = data.history.first(where: { $0.id == prior }) {
                     GymHint(title: copy("review.compared") + ": " + Date(timeIntervalSince1970: Double(priorSession.start) / 1000).formatted(.dateTime.year().month().day().locale(locale)))
                 }
@@ -239,5 +248,20 @@ struct ReviewDetails: View {
         case .fewerRepetitions(let id, let count, _): return name(id) + ": −\(count) " + copy("review.fewerMatched")
         case .noComparablePrior: return copy("review.noPrior")
         }
+    }
+}
+
+private func projectionReasonText(_ reason: ProjectionUnavailableReason, copy: AppCopy) -> String {
+    switch reason {
+    case .noRegularSets: return copy("review.reason.noRegularSets")
+    case .incompleteUniformRegularSets: return copy("review.reason.incomplete")
+    case .positiveReserveRequired: return copy("review.reason.reserve")
+    case .latestOutsideTarget: return copy("review.reason.outsideTarget")
+    case .targetAlreadyReached: return copy("review.reason.targetReached")
+    case .consecutiveComparableAttempts(let count, let required): return "\(count)/\(required) " + copy("review.reason.count")
+    case .unstableRepetitionTrend: return copy("review.reason.unstable")
+    case .possibleSymptoms: return copy("review.reason.symptoms")
+    case .lowEnergy: return copy("review.reason.lowEnergy")
+    case .unsupportedExercise: return copy("review.reason.unsupported")
     }
 }

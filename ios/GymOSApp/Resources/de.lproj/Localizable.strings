@@ -137,3 +137,16 @@
 "review.fewerMatched" = "Wiederholungen weniger bei gleicher Last und Reserve. Die Ursache ist unbekannt.";
 "review.noPrior" = "Keine direkt vergleichbare frühere Einheit.";
 "review.empty" = "Schließe ein Training ab, um deine persönliche datenbasierte Auswertung zu sehen.";
+"review.dayVolume" = "Gesamtvolumen an diesem Tag";
+"review.daySessions" = "abgeschlossene Einheiten";
+"review.noForecastTitle" = "Keine Prognose";
+"review.reason.noRegularSets" = "Bestätigte reguläre Arbeitssätze fehlen.";
+"review.reason.incomplete" = "Vollständige reguläre Arbeitssätze mit gleicher Last sind nötig.";
+"review.reason.reserve" = "Für jeden regulären Satz ist eine positive erfasste Wiederholungsreserve nötig.";
+"review.reason.outsideTarget" = "Die letzte Einheit liegt außerhalb des geplanten Wiederholungsbereichs.";
+"review.reason.targetReached" = "Der geplante Wiederholungsbereich ist bereits erreicht.";
+"review.reason.count" = "aufeinanderfolgende vergleichbare Versuche. Gleiche Last, Satzvorgabe und Reserve nötig.";
+"review.reason.unstable" = "Die Wiederholungszahlen schwanken zu stark für eine sinnvolle Orientierung.";
+"review.reason.symptoms" = "Bei möglichen Beschwerden keine Prognose.";
+"review.reason.lowEnergy" = "Bei wenig Energie keine Prognose.";
+"review.reason.unsupported" = "Bei dieser Übungsart ist ein Lastvergleich nicht zuverlässig.";

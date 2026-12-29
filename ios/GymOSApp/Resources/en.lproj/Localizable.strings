@@ -137,3 +137,16 @@
 "review.fewerMatched" = "fewer repetitions at matched load and reserve. The cause is unknown.";
 "review.noPrior" = "No directly comparable earlier workout.";
 "review.empty" = "Complete a workout to see your personal evidence-based review.";
+"review.dayVolume" = "Total for this date";
+"review.daySessions" = "completed sessions";
+"review.noForecastTitle" = "No forecast";
+"review.reason.noRegularSets" = "Confirmed regular sets are missing.";
+"review.reason.incomplete" = "Complete regular sets at a uniform load are required.";
+"review.reason.reserve" = "Positive recorded repetitions in reserve are needed for every regular set.";
+"review.reason.outsideTarget" = "The latest attempt is outside the planned repetition range.";
+"review.reason.targetReached" = "The planned repetition range has already been reached.";
+"review.reason.count" = "consecutive comparable attempts. Match the load, target and recorded reserve.";
+"review.reason.unstable" = "The repetitions vary too much for a meaningful outlook.";
+"review.reason.symptoms" = "No forecast with possible symptoms.";
+"review.reason.lowEnergy" = "No forecast when low energy is reported.";
+"review.reason.unsupported" = "This exercise type does not provide a reliable load comparison.";
