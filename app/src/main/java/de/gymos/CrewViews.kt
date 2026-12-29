@@ -2,7 +2,6 @@ package de.gymos
 
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -11,7 +10,6 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.net.Uri
-import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.*
@@ -566,6 +564,7 @@ private fun Composer(a: Analysis, to: JSONObject, client: CrewClient, vm: GymVie
     var error by remember { mutableStateOf("") }
     var decoding by remember { mutableStateOf(false) }
     var sharing by remember { mutableStateOf(false) }
+    var cardJob by remember { mutableStateOf<Job?>(null) }
     var photoJob by remember { mutableStateOf<Job?>(null) }
     val temp = remember { File(c.cacheDir, "sharing/${uid()}.jpg") }
     DisposableEffect(Unit) {
@@ -646,16 +645,21 @@ private fun Composer(a: Analysis, to: JSONObject, client: CrewClient, vm: GymVie
                 Hint(CREW_PHOTO_DISCLOSURE)
                 if (decoding) LinearProgressIndicator()
                 if (image.isNotBlank()) {
-                    val bitmap =
-                        remember(image) {
-                            val b = Base64.decode(image, Base64.DEFAULT)
-                            BitmapFactory.decodeByteArray(b, 0, b.size)
+                    val preview by produceState<Pair<Boolean, Bitmap?>>(false to null, image) {
+                        value = false to null
+                        val selectedImage = image
+                        val decoded = withContext(Dispatchers.Default) { decodeCrewPreview(selectedImage, compact = true) }
+                        ensureActive()
+                        value = true to decoded
+                        if (decoded == null && image == selectedImage) {
+                            error = "Vorschau konnte nicht geladen werden. Wähle ein anderes Foto."
+                            image = ""
+                            photoAcknowledged = false
                         }
-                    Image(
-                        bitmap.asImageBitmap(),
-                        "Vorschau",
-                        Modifier.fillMaxWidth().heightIn(max = 300.dp),
-                    )
+                    }
+                    val bitmap = preview.second
+                    if (bitmap != null) Image(bitmap.asImageBitmap(), "Vorschau", Modifier.fillMaxWidth().heightIn(max = 300.dp))
+                    else Hint(if (preview.first) "Vorschau konnte nicht geladen werden. Wähle ein anderes Foto." else "Vorschau wird geprüft und vorbereitet.")
                 }
                 if (!decoding && !state.busy) {
                     Action(if (image.isBlank()) "Kamera öffnen" else "Neu aufnehmen") {
@@ -792,9 +796,17 @@ private fun Composer(a: Analysis, to: JSONObject, client: CrewClient, vm: GymVie
             // The preview and exported image contain only the fields explicitly
             // selected above. Never include CREW recipients or account data.
             var card by remember(body) { mutableStateOf<Bitmap?>(null) }
-            Action("Externe Bildkarte ansehen") {
-                card = renderCrewCard(body)
-            }
+            OutlinedButton(enabled = cardJob?.isActive != true, onClick = {
+                val selected = body
+                cardJob = scope.launch {
+                    try {
+                        card = withContext(Dispatchers.Default) { renderCrewCard(selected) }
+                        if (card == null) error = "Die Bildkarte ist zu lang. Wähle eine kürzere Zusammenfassung."
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { error = "Bildkarte konnte nicht erstellt werden." }
+                    finally { cardJob = null }
+                }
+            }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Externe Bildkarte ansehen") }
             card?.let { bitmap ->
                 Panel {
                     Image(bitmap.asImageBitmap(), "Bildkarte mit ausgewählten Angaben",
@@ -871,7 +883,8 @@ private fun Composer(a: Analysis, to: JSONObject, client: CrewClient, vm: GymVie
 }
 
 /** Local image rendering: no server access, recipient metadata or implicit fields. */
-private fun renderCrewCard(selectedText: String): Bitmap {
+private fun renderCrewCard(selectedText: String): Bitmap? {
+    if (selectedText.isBlank() || selectedText.length > 300) return null
     val width = 1080
     val accent = Color.rgb(216, 248, 114)
     val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -884,6 +897,7 @@ private fun renderCrewCard(selectedText: String): Bitmap {
         .setAlignment(Layout.Alignment.ALIGN_NORMAL)
         .build()
     val height = maxOf(800, 360 + layout.height)
+    if (height > 1800) return null
     return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { bitmap ->
         val canvas = Canvas(bitmap)
         canvas.drawColor(Color.rgb(12, 16, 13))

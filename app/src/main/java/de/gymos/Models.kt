@@ -237,11 +237,18 @@ data class Snapshot(
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val cardio: List<CardioSession> = emptyList(),
 ) {
-    val live
-        get() = sessions.singleOrNull { it.end == null }
+    // Derived caches are per immutable snapshot, lazy, and outside the serialized constructor.
+    private val indexedLive by lazy { sessions.singleOrNull { it.end == null } }
+    private val indexedHistory by lazy { sessions.filter { it.end != null }.sortedByDescending { it.start } }
+    private val exerciseById by lazy {
+        buildMap<String, Exercise> { exercises.forEach { row -> if (!containsKey(row.id)) put(row.id, row) } }
+    }
+    private val movesBySession by lazy { moves.groupBy { it.session }.mapValues { (_, rows) -> rows.sortedBy { it.pos } } }
+    private val setsByMove by lazy { sets.groupBy { it.move }.mapValues { (_, rows) -> rows.sortedBy { it.pos } } }
+    private val targetsByDay by lazy { targets.groupBy { it.day }.mapValues { (_, rows) -> rows.sortedBy { it.pos } } }
 
-    val history
-        get() = sessions.filter { it.end != null }.sortedByDescending { it.start }
+    val live get() = indexedLive
+    val history get() = indexedHistory
 
     val weekly
         get() = goals.firstOrNull()?.weekly ?: 3
@@ -249,11 +256,8 @@ data class Snapshot(
     val notifications
         get() = settings.firstOrNull() ?: NotificationSettings()
 
-    fun exercise(id: String) = exercises.first { it.id == id }
-
-    fun movesOf(id: String) = moves.filter { it.session == id }.sortedBy { it.pos }
-
-    fun setsOf(id: String) = sets.filter { it.move == id }.sortedBy { it.pos }
-
-    fun targetsOf(id: String) = targets.filter { it.day == id }.sortedBy { it.pos }
+    fun exercise(id: String) = exerciseById[id] ?: throw NoSuchElementException("Exercise not found")
+    fun movesOf(id: String) = movesBySession[id].orEmpty()
+    fun setsOf(id: String) = setsByMove[id].orEmpty()
+    fun targetsOf(id: String) = targetsByDay[id].orEmpty()
 }

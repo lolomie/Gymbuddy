@@ -57,9 +57,9 @@ class Analysis(
     val zone: ZoneId = ZoneId.systemDefault(),
 ) {
     val history = data.history
-    private val byMove = data.sets.filter { it.working }.groupBy { it.move }
-    private val bySession = data.moves.filterNot { it.skipped }.groupBy { it.session }
-    val efforts =
+    private val byMove by lazy { data.sets.filter { it.working }.groupBy { it.move } }
+    private val bySession by lazy { data.moves.filterNot { it.skipped }.groupBy { it.session } }
+    val efforts: List<Effort> by lazy {
         history.asReversed().flatMap { session ->
             bySession[session.id]
                 .orEmpty()
@@ -72,11 +72,17 @@ class Analysis(
                     if (work.isEmpty()) null else Effort(session, id, work, zone)
                 }
         }
+    }
+    private val effortsBySession by lazy { efforts.groupBy { it.session.id } }
+    fun effortRows(session: WorkoutSession): List<Effort> =
+        effortsBySession[session.id].orEmpty().filter { it.session == session }
     val week = today.monday()
 
-    fun weekCount(from: LocalDate): Int = history.count { it.start.date(zone).monday() == from }
+    private val weekCounts by lazy { history.groupingBy { it.start.date(zone).monday() }.eachCount() }
+    fun weekCount(from: LocalDate): Int = weekCounts[from] ?: 0
 
-    fun volume(from: LocalDate) = efforts.filter { it.day.monday() == from }.sumOf { it.volume }
+    private val weekVolumes by lazy { efforts.groupBy { it.day.monday() }.mapValues { (_, rows) -> rows.sumOf { it.volume } } }
+    fun volume(from: LocalDate) = weekVolumes[from] ?: 0.0
 
     val count: Int = weekCount(week)
     val next =
@@ -89,7 +95,7 @@ class Analysis(
                 }
                 ?.let { date to it }
         }
-    val records =
+    val records: List<Record> by lazy {
         buildList {
                 efforts
                     .groupBy { it.exercise }
@@ -124,4 +130,5 @@ class Analysis(
                     }
             }
             .sortedByDescending { it.effort.session.start }
+    }
 }

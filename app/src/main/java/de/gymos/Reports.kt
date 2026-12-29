@@ -389,10 +389,12 @@ fun History(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit, open: (String)
     var calendar by rememberSaveable { mutableStateOf(false) }
     var month by rememberSaveable { mutableStateOf(YearMonth.from(stats.today)) }
     var date by rememberSaveable { mutableStateOf<LocalDate?>(null) }
-    val sessions =
-        stats.history.filter { s ->
-            filter.isEmpty() || data.movesOf(s.id).any { it.exercise == filter && !it.skipped }
+    val sessions = remember(stats, filter) {
+        stats.history.filter { session ->
+            filter.isEmpty() || data.movesOf(session.id).any { it.exercise == filter && !it.skipped }
         }
+    }
+    val sessionDays = remember(sessions, stats.zone) { sessions.map { it.start.date(stats.zone) }.toSet() }
 
     CardioHistoryEntry(stats, vm)
     if (data.history.isEmpty()) {
@@ -447,7 +449,7 @@ fun History(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit, open: (String)
                     Row {
                         repeat(7) { i ->
                             val day = first.plusDays(week * 7L + i)
-                            val done = sessions.any { it.start.date(stats.zone) == day }
+                            val done = day in sessionDays
                             Box(
                                 Modifier.width(48.dp)
                                     .heightIn(min = 48.dp)
@@ -477,12 +479,12 @@ fun History(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit, open: (String)
                 }
             }
         }
-    val shown =
+    val shown = remember(sessions, calendar, date, month, stats.zone) {
         sessions.filter {
-            !calendar ||
-                if (date == null) YearMonth.from(it.start.date(stats.zone)) == month
-                else it.start.date(stats.zone) == date
+            !calendar || if (date == null) YearMonth.from(it.start.date(stats.zone)) == month
+            else it.start.date(stats.zone) == date
         }
+    }
     if (shown.isEmpty()) {
         Hint("Keine Trainings gefunden.")
         Action("Filter zurücksetzen") {
@@ -491,11 +493,18 @@ fun History(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit, open: (String)
             calendar = false
         }
     }
-    var count by rememberSaveable(date, month, filter, calendar) { mutableIntStateOf(20) }
-    shown.take(count).groupBy { it.start.date(stats.zone) }.forEach { (day, rows) ->
+    var pageIndex by rememberSaveable(date, month, filter, calendar) { mutableIntStateOf(0) }
+    val pageSize = 20
+    val lastPage = (shown.size - 1).coerceAtLeast(0) / pageSize
+    val page = pageIndex.coerceIn(0, lastPage)
+    val pageStart = page * pageSize
+    if (shown.size > pageSize) Hint("Trainings ${pageStart + 1}–${minOf(pageStart + pageSize, shown.size)} von ${shown.size}")
+    if (page > 0) TextButton({ pageIndex = page - 1 }) { Text("Neuere Trainings") }
+    // Render a bounded page, never a cumulatively growing list of all past sessions.
+    shown.subList(pageStart, minOf(pageStart + pageSize, shown.size)).groupBy { it.start.date(stats.zone) }.forEach { (day, rows) ->
         Heading(day.format(DateTimeFormatter.ofPattern("EEEE, d. MMMM yyyy", Locale.GERMAN)), 18)
         rows.forEach { session ->
-            val work = stats.efforts.filter { it.session == session }
+            val work = stats.effortRows(session)
             val sets = work.sumOf { it.work.size }
             val volume = work.sumOf { it.volume }
             val seconds = ((session.end!! - session.start) / 1000).coerceAtLeast(0)
@@ -513,7 +522,7 @@ fun History(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit, open: (String)
             HorizontalDivider(color=Line)
         }
     }
-    if (count < shown.size) Action("Weitere Trainings laden") { count += 20 }
+    if (page < lastPage) Action("Ältere Trainings") { pageIndex = page + 1 }
 }
 
 /** A compact, unfiltered weekly snapshot; all calculations use the existing Analysis rules. */

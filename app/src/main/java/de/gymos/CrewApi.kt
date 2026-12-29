@@ -319,8 +319,7 @@ internal class CrewClient(
                 }
                 if (op == "media") {
                     val bitmap = withContext(Dispatchers.Default) {
-                        val bytes = Base64.decode(result.getString("image"), Base64.DEFAULT)
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        decodeCrewPreview(result.getString("image")) ?: throw CrewFailure(422)
                     }
                     ensureActive()
                     mutable.update { it.copy(picture = bitmap, expires = result.getLong("expires")) }
@@ -350,6 +349,27 @@ internal class CrewClient(
     }
 }
 
+/** Validate compressed length AND dimensions before allocating any preview pixels. */
+internal fun decodeCrewPreview(encoded: String, compact: Boolean = false): Bitmap? {
+    if (encoded.isBlank() || encoded.length > 400_000) return null
+    return try {
+        val bytes = Base64.decode(encoded, Base64.DEFAULT)
+        if (bytes.isEmpty() || bytes.size > 300_000) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth !in 1..1080 || bounds.outHeight !in 1..1080) return null
+        val options = BitmapFactory.Options().apply { inSampleSize = if (compact) 2 else 1 }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    } catch (_: Exception) { null }
+}
+
+private fun compactCrewPhotos(context: Context): Boolean = runCatching {
+    val manager = context.getSystemService(android.app.ActivityManager::class.java) ?: return@runCatching true
+    val info = android.app.ActivityManager.MemoryInfo()
+    manager.getMemoryInfo(info)
+    manager.isLowRamDevice || info.totalMem < 3L * 1024 * 1024 * 1024
+}.getOrDefault(true)
+
 internal suspend fun preparePhoto(c: Context, uri: Uri): String =
     withContext(Dispatchers.IO) {
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -359,15 +379,18 @@ internal suspend fun preparePhoto(c: Context, uri: Uri): String =
                 opts.outHeight > 0 &&
                 opts.outWidth.toLong() * opts.outHeight <= 100000000
         )
+        val compact = compactCrewPhotos(c)
+        val maxDecode = if (compact) 1080 else 2160
+        val maxOutput = if (compact) 720f else 1080f
         while (
-            maxOf(opts.outWidth, opts.outHeight) / opts.inSampleSize.coerceAtLeast(1) > 2160
+            maxOf(opts.outWidth, opts.outHeight) / opts.inSampleSize.coerceAtLeast(1) > maxDecode
         ) opts.inSampleSize = opts.inSampleSize.coerceAtLeast(1) * 2
         opts.inJustDecodeBounds = false
         val original =
             c.contentResolver.openInputStream(uri)!!.use {
                 BitmapFactory.decodeStream(it, null, opts)
             }!!
-        val scale = minOf(1f, 1080f / maxOf(original.width, original.height))
+        val scale = minOf(1f, maxOutput / maxOf(original.width, original.height))
         val scaled =
             original.scale(
                 (scale * original.width).toInt().coerceAtLeast(1),
