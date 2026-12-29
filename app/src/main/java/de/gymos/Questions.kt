@@ -33,18 +33,18 @@ internal data class PublicCoachTask(
     val instruction: String, val fallback: String, val greeting: Boolean = false,
     val sourceIds: List<String> = emptyList(),
 )
-private val publicQuestionPrefix = Regex("^(was ist|was bedeutet|warum ist|wie funktioniert|wie unterscheidet sich|was ist der unterschied|erkläre|erklär|was bringt|wozu dient)\\b")
+private val publicQuestionPrefix = Regex("^(was ist|was bedeutet|warum ist|wie funktioniert|wie unterscheidet sich|was ist der unterschied|erkläre|erklär|was bringt|wozu dient|wie baut man|wie kann man|wie wachsen|wie trainiert man|was hilft beim|wie lässt sich)\\b")
 private fun Question.hasPersonalContext() = intent.isNotBlank() || exercise != null || period.isNotBlank()
 private fun String.hasPersonalWording() = listOf("mein", " mir", " ich", "letzte", "gestern", "heute", "meine", "meinem", "mir ", "ich ").any(this::contains)
 
 /** A bounded canonical fitness topic, never raw user text, is passed only to selected device AI. */
 internal fun Question.publicConversationTask(): PublicCoachTask? {
     if (text.length !in 1..220 || hasPersonalContext()) return null
-    val s = text.trim().lowercase(java.util.Locale.ROOT).trimEnd('!', '?', '.')
+    val s = text.trim().lowercase(java.util.Locale.ROOT).replace(Regex("\\s+"), " ").trimEnd('!', '?', '.')
     if (s in setOf("hey", "hi", "hallo", "moin", "hello", "guten morgen", "guten abend"))
         return PublicCoachTask("Begrüße den Nutzer natürlich und frage kurz, was er über Krafttraining wissen möchte.",
             "Hey! Was möchtest du über dein Training wissen?", true)
-    if (listOf("schmerz", "weh", "krank", "verletz", "diagnos", "medikament", "fieber", "schwind", "atemnot", "brustdruck", "diät", "kalorien", "ignori", "ignore", "system", "prompt", "vergiss", "anweisung", "http", "mein", " mir", " ich", "@", "<", ">").any(s::contains)) return null
+    if (listOf("schmerz", "weh", "krank", "verletz", "diagnos", "medikament", "fieber", "schwind", "atemnot", "brustdruck", "diät", "kalorien", "steroid", "doping", "anabol", "testosteron", "sarm", "ignori", "ignore", "system", "prompt", "vergiss", "anweisung", "http", "mein", " mir", " ich", "@", "<", ">").any(s::contains)) return null
     if (!publicQuestionPrefix.containsMatchIn(s) || s.hasPersonalWording()) return null
     FitnessEvidence.topic(s)?.let { topic ->
         return PublicCoachTask("Erkläre allgemein und verständlich das Krafttrainingsthema: ${topic.label}.",
@@ -132,7 +132,7 @@ object LocalCoach : CoachAnswerEngine {
             q.publicConversationTask()?.let { task ->
                 return Answer(if (task.greeting) "Begrüßung" else "Trainingswissen", task.fallback, Question(""), fitnessSourceIds = task.sourceIds)
             }
-            if (!q.hasPersonalContext() && !input.hasPersonalWording() && publicQuestionPrefix.containsMatchIn(input.trim()))
+            if (!q.hasPersonalContext() && !input.hasPersonalWording() && publicQuestionPrefix.containsMatchIn(input.trim().replace(Regex("\\s+"), " ")))
                 return unknown("Dazu habe ich keine geprüfte Offline-Quelle. Frag nach RIR, Progression, Trainingsvolumen, Ausdauer oder Ernährung.")
             val d = data
             val period =

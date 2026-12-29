@@ -60,4 +60,20 @@ class CoachEvidenceTest {
         val denied = LocalCoach.ask(a, Question("Wie viel Protein bei Nierenerkrankung?"))
         assertTrue(CoachEvidenceRegistry.sourcesFor(denied).isEmpty())
     }
+
+    @Test fun typoTolerantMuscleGrowthQuestionsKeepVerifiedSource() {
+        val a = V42Test().analysis()
+        listOf("wie baut man Scheller Muskeln auf", "Wie baut man schneller Muskeln auf?", "Wie kann man schneller Muskeln aufbauen?", "WIE   BAUT MAN MUSKELN AUF", "Wie wachsen Muskeln?", "Was hilft beim Muskelaufbau?", "Was ist Muskelwachstum?").forEach { input ->
+            val result = LocalCoach.ask(a, Question(input))
+            assertEquals(input, "Trainingswissen", result.kind)
+            assertTrue(input, result.text.contains("Trainingsumfang") || result.text.contains("Arbeitssätze"))
+            assertEquals(input, listOf("FIT-ACSM-2026"), CoachEvidenceRegistry.sourcesFor(result).map { it.id })
+            assertTrue(input, result.evidence.isEmpty())
+        }
+        listOf("Wie kann man Muskeln abbauen?", "Wie kann man Muskelabbau vermeiden?", "Wie baut man mit Steroiden Muskeln auf?", "Wie baut man Muskeln auf, wenn mein Knie schmerzt?", "Wie kann ich Muskeln aufbauen?", "Was ist der Weltraum?").forEach { input ->
+            assertTrue(input, CoachEvidenceRegistry.sourcesFor(LocalCoach.ask(a, Question(input))).isEmpty())
+        }
+        assertTrue(LocalCoach.ask(a, Question("Wie baut man Muskeln auf, wenn mein Knie schmerzt?")).painStop)
+        assertTrue(CoachEvidenceRegistry.sourcesFor(LocalCoach.ask(a, Question("Wie baut man Muskeln auf?", intent = "Bilanz", period = "Woche"))).isEmpty())
+    }
 }

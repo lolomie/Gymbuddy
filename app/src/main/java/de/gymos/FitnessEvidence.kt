@@ -47,7 +47,7 @@ internal object FitnessEvidence {
     val topics = listOf(
         FitnessEvidenceTopic("rir", "Wiederholungen in Reserve (RIR)", listOf("rir"), "RIR schätzt, wie viele technisch saubere Wiederholungen am Satzende noch möglich wären. Die Einschätzung ist subjektiv und wird mit Übung verlässlicher.", listOf(RIR)),
         FitnessEvidenceTopic("rpe", "subjektive Belastung (RPE)", listOf("rpe"), "RPE beschreibt, wie anstrengend eine Belastung subjektiv empfunden wird. Es ergänzt Trainingsdaten, ersetzt aber keine objektive Messung.", listOf(RPE)),
-        FitnessEvidenceTopic("hypertrophy", "Muskelwachstum", listOf("hypertrophie", "muskelaufbau"), "Hypertrophie bedeutet eine Zunahme der Muskelgröße. Regelmäßiges progressives Krafttraining kann diese Entwicklung fördern; die Ergebnisse unterscheiden sich zwischen Personen.", listOf(ACSM)),
+        FitnessEvidenceTopic("hypertrophy", "Muskelwachstum", listOf("hypertrophie", "muskelaufbau", "muskelwachstum", "muskeln aufbauen", "muskulatur aufbauen"), "Hypertrophie bedeutet Muskelwachstum. Regelmäßiges progressives Krafttraining ist die Grundlage. Steigere die Trainingsanforderungen im Verlauf passend, etwa über mehr Wiederholungen oder eine passende höhere Last. Mehr passende Arbeitssätze können das Wachstum fördern, aber der ideale Umfang ist individuell. Wie schnell Muskeln wachsen, unterscheidet sich von Person zu Person.", listOf(ACSM)),
         FitnessEvidenceTopic("volume", "Trainingsvolumen", listOf("trainingsvolumen"), "Trainingsvolumen beschreibt den Trainingsumfang. Mehr passende Arbeitssätze können Muskelwachstum fördern, aber der ideale Umfang ist individuell. Die App zählt bestätigte Sätze und erfasst bewegte Last getrennt.", listOf(ACSM)),
         FitnessEvidenceTopic("progression", "progressive Belastungssteigerung", listOf("progressive überlastung", "progressive belastungssteigerung", "progression"), "Progression heißt, Anforderungen im Verlauf passend zu erhöhen. Eine Veränderung kann Wiederholungen, Last oder Umfang betreffen. Erhöhe nicht automatisch aufgrund eines einzelnen Trainings.", listOf(ACSM)),
         FitnessEvidenceTopic("frequency", "Trainingshäufigkeit", listOf("trainingsfrequenz", "trainingshäufigkeit"), "Trainingsfrequenz beschreibt, wie oft eine Muskelgruppe oder Übung trainiert wird. Regelmäßigkeit ist wichtig; Verteilung und individuelle Erholung beeinflussen, welcher Rhythmus praktikabel ist.", listOf(ACSM, WHO)),
@@ -57,10 +57,18 @@ internal object FitnessEvidence {
         FitnessEvidenceTopic("strength", "Krafttraining", listOf("krafttraining"), "Krafttraining nutzt Widerstand, um Kraft und Muskelgröße durch regelmäßige Belastung zu entwickeln. Unterschiedliche Geräte und Trainingsformen können wirksam sein.", listOf(ACSM)),
     )
     private const val WORD = "\\p{L}\\p{M}\\p{N}\\p{Pc}"
+    private fun hasWord(text: String, key: String) =
+        Regex("(?:^|[^$WORD])(?:${Regex.escape(key)})(?=$|[^$WORD])").containsMatchIn(text)
+
+    private fun isMuscleGrowthQuestion(text: String): Boolean {
+        val muscle = listOf("muskel", "muskeln", "muskulatur").any { hasWord(text, it) }
+        val growth = listOf("aufbauen", "aufbau", "wachsen", "wachstum").any { hasWord(text, it) } ||
+            (hasWord(text, "baut") && hasWord(text, "auf"))
+        return muscle && growth
+    }
+
     fun topic(normalized: String) = topics.firstOrNull { t ->
-        t.aliases.any { key ->
-            Regex("(?:^|[^$WORD])(?:${Regex.escape(key)})(?=$|[^$WORD])").containsMatchIn(normalized)
-        }
+        t.aliases.any { hasWord(normalized, it) } || (t.key == "hypertrophy" && isMuscleGrowthQuestion(normalized))
     }
 }
 
