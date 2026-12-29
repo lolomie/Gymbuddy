@@ -245,6 +245,7 @@ class DatabaseTest {
                         "Weighing",
                         "Decision",
                         "PlanUndo",
+                        "CardioSession",
                     )) sql.execSQL("DROP TABLE $table")
                 sql.execSQL("DROP TABLE room_master_table")
                 legacyTables(sql)
@@ -307,6 +308,7 @@ class DatabaseTest {
             )
             .use { sql ->
                 sql.execSQL("DROP TABLE PlanUndo")
+                sql.execSQL("DROP TABLE CardioSession")
                 sql.version = 4
             }
         val db = open()
@@ -422,6 +424,7 @@ class DatabaseTest {
                         "Weighing",
                         "Decision",
                         "PlanUndo",
+                        "CardioSession",
                     )) sql.execSQL("DROP TABLE $table")
                 sql.execSQL("DROP TABLE room_master_table")
                 legacyTables(sql)
