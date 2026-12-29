@@ -213,27 +213,59 @@ struct ReviewDetails: View {
     let data: GymSnapshot
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ForEach(Array(review.limitations.enumerated()), id: \.offset) { _, flag in GymHint(title: limitation(flag)) }
-            if let forecast = review.projection {
-                Text(copy("review.forecast")).font(.headline).accessibilityAddTraits(.isHeader)
-                Text(name(forecast.exerciseID) + " · " + forecast.loadKg.formatted(.number.locale(locale)) + " kg · \(forecast.lowerTotalReps)–\(forecast.upperTotalReps) " + copy("workout.reps"))
-                GymHint(title: copy("review.forecastLimit") + " · \(forecast.sessionIDs.count) " + copy("review.attempts"))
+            ForEach(review.limitations.indices, id: \.self) { index in
+                GymHint(title: limitation(review.limitations[index]))
             }
+            if let forecast = review.projection { forecastSection(forecast) }
             ForEach(review.exercises, id: \.exerciseID) { detail in
-                Text(name(detail.exerciseID)).font(.headline)
-                if let reason = detail.projectionReason {
-                    GymHint(title: copy("review.noForecastTitle") + ": " + projectionReasonText(reason, copy: copy))
-                }
-                if let prior = detail.priorSessionID, let priorSession = data.history.first(where: { $0.id == prior }) {
-                    GymHint(title: copy("review.compared") + ": " + Date(timeIntervalSince1970: Double(priorSession.start) / 1000).formatted(.dateTime.year().month().day().locale(locale)))
-                }
-                ForEach(detail.confirmedSets) { row in
-                    Text(row.kg.formatted(.number.locale(locale)) + " kg × \(row.reps) · " + kind(row.kind) + " · RIR " + (row.rir.map { String($0) } ?? "–"))
-                        .font(.subheadline)
-                }
+                exerciseSection(detail)
             }
         }.padding(.vertical, 8)
     }
+
+    // Split the nested result builder into independently type-checked sections.
+    // These are builder groups, not extra layout containers: same view order and spacing.
+    @ViewBuilder private func forecastSection(_ forecast: SessionProjection) -> some View {
+        Text(copy("review.forecast")).font(.headline).accessibilityAddTraits(.isHeader)
+        Text(forecastLabel(forecast))
+        GymHint(title: copy("review.forecastLimit") + " · \(forecast.sessionIDs.count) " + copy("review.attempts"))
+    }
+
+    @ViewBuilder private func exerciseSection(_ detail: SessionExerciseReview) -> some View {
+        Text(name(detail.exerciseID)).font(.headline)
+        if let reason = detail.projectionReason {
+            GymHint(title: copy("review.noForecastTitle") + ": " + projectionReasonText(reason, copy: copy))
+        }
+        if let hint = priorComparisonLabel(detail.priorSessionID) {
+            GymHint(title: hint)
+        }
+        ForEach(detail.confirmedSets) { row in
+            Text(setLabel(row)).font(.subheadline)
+        }
+    }
+
+    private func forecastLabel(_ forecast: SessionProjection) -> String {
+        let exerciseName: String = name(forecast.exerciseID)
+        let load: String = forecast.loadKg.formatted(.number.locale(locale))
+        let repetitions: String = "\(forecast.lowerTotalReps)–\(forecast.upperTotalReps)"
+        let repsLabel: String = copy("workout.reps")
+        return "\(exerciseName) · \(load) kg · \(repetitions) \(repsLabel)"
+    }
+
+    private func priorComparisonLabel(_ id: String?) -> String? {
+        guard let id, let session = data.history.first(where: { $0.id == id }) else { return nil }
+        let date = Date(timeIntervalSince1970: Double(session.start) / 1000)
+        let formatted: String = date.formatted(.dateTime.year().month().day().locale(locale))
+        return copy("review.compared") + ": " + formatted
+    }
+
+    private func setLabel(_ row: WorkoutSet) -> String {
+        let load: String = row.kg.formatted(.number.locale(locale))
+        let setKind: String = kind(row.kind)
+        let reserve: String = row.rir.map { String($0) } ?? "–"
+        return "\(load) kg × \(row.reps) · \(setKind) · RIR \(reserve)"
+    }
+
     private func name(_ id: String) -> String { data.exercise(id)?.name ?? id }
     private func kind(_ value: SetKind) -> String {
         switch value { case .work: return copy("review.kind.work"); case .warmup: return copy("review.kind.warmup"); case .drop: return copy("review.kind.drop"); case .superset: return copy("review.kind.superset") }
