@@ -684,15 +684,20 @@ fun Drawer(title: String, close: () -> Unit, body: @Composable ColumnScope.() ->
         Column(
             Modifier.fillMaxWidth()
                 .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(start = gutter, end = gutter, bottom = 24.dp),
+                .padding(start = gutter, end = gutter),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            // Keep the close affordance reachable at 320dp / 200% font, even while the body scrolls.
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { Heading(title, 22) }
                 IconButton(close) { Icon(Icons.Default.Close, "Schließen") }
             }
-            body()
+            Column(
+                Modifier.fillMaxWidth().weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                content = body,
+            )
         }
     }
 }
