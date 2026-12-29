@@ -1,18 +1,36 @@
 package de.gymos
 
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.os.*
 import android.content.ContextWrapper
 import android.content.SharedPreferences
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class V16RecoveryDeviceTest {
+    @get:Rule val compose = createComposeRule()
     @Test fun interruptedStartupClearsPendingAndRequiresReselection() {
         assertFalse(BuildConfig.LOCAL_AI_RUNTIME)
         val base = InstrumentationRegistry.getInstrumentation().targetContext
@@ -49,6 +67,105 @@ class V16RecoveryDeviceTest {
             prefs.edit().clear().commit()
             base.deleteSharedPreferences(id)
             directory.deleteRecursively()
+        }
+    }
+
+    @Test fun offlineQuestionsRemainUsableAfterRejectedNativeSelection() {
+        assertFalse(BuildConfig.LOCAL_AI_RUNTIME)
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, GymDatabase::class.java).build()
+        val holder = ViewModelStore()
+        try {
+            lateinit var vm: GymViewModel
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                val factory = object : ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST") override fun <T : ViewModel> create(modelClass: Class<T>): T = GymViewModel(Store(db, context)) as T
+                }
+                vm = ViewModelProvider(holder, factory)[GymViewModel::class.java]
+                vm.selectDeviceCoach(true)
+            }
+            assertEquals(CoachSource.OFFLINE, vm.coachChoice.value.source)
+            assertFalse(vm.deviceCoachState.value.enabled)
+            val stats = Analysis(Snapshot())
+            val greeting = Question("hey")
+            val local = LocalCoach.ask(stats, greeting)
+            assertNotNull(local.deviceCoachPrompt(stats.data, greeting))
+            val staleNative = CoachChoice(CoachSource.DEVICE, vm.coachChoice.value.revision)
+            assertNull(runBlocking { vm.explainCoach(staleNative, local, stats, greeting) })
+            val failure = acceptedDeviceRequest(true, "answer", "")
+            assertEquals(DeviceCoachFailure.PROTOCOL, failure.failure)
+            compose.setContent { GymTheme(false) { Ask(stats, vm, {}) {} } }
+            fun send(question: String, answer: String) {
+                compose.onNodeWithText("Deine Frage").performTextInput(question)
+                compose.onNodeWithContentDescription("Frage senden").performClick()
+                compose.waitUntil(10_000) { compose.onAllNodesWithText(answer).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText(answer).assertExists()
+                compose.onNodeWithText("KI antwortet lokal …").assertDoesNotExist()
+                compose.onNodeWithText("Cloud-Frage vorbereiten").assertDoesNotExist()
+            }
+            send("hey", "Hey! Was möchtest du über dein Training wissen?")
+            send("Was ist RIR?", "RIR beschreibt, wie viele saubere Wiederholungen am Satzende noch möglich gewesen wären.")
+            send("Mein Knie schmerzt.", "Erzwinge bei Beschwerden kein Training. Lass erhebliche oder anhaltende Beschwerden medizinisch abklären. Ich gebe keine Diagnosen oder Diätvorgaben.")
+            assertEquals(CoachSource.OFFLINE, vm.coachChoice.value.source)
+            assertFalse(vm.deviceCoachState.value.busy)
+        } finally {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { holder.clear() }
+            db.close()
+        }
+    }
+
+    @Test fun fakeBinderFailureReturnsTypedResultAndUnbinds() = runBlocking {
+        assertFalse(BuildConfig.LOCAL_AI_RUNTIME)
+        val base = InstrumentationRegistry.getInstrumentation().targetContext
+        val id = "qa-device-ipc-" + UUID.randomUUID().toString()
+        val prefs = base.getSharedPreferences(id, Context.MODE_PRIVATE)
+        val directory = File(base.noBackupFilesDir, id)
+        val mode = AtomicInteger(0)
+        val binds = AtomicInteger()
+        val unbinds = AtomicInteger()
+        val isolated = object : ContextWrapper(base) {
+            override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = prefs
+            override fun getNoBackupFilesDir(): File = directory
+            override fun bindService(service: Intent, conn: ServiceConnection, flags: Int): Boolean {
+                binds.incrementAndGet()
+                val behavior = mode.get()
+                if (behavior == 0) return false
+                val name = ComponentName(base.packageName, "qa.synthetic.worker")
+                val handler = Handler(Looper.getMainLooper())
+                val worker = Messenger(Handler(Looper.getMainLooper()) { message ->
+                    if (message.what != 100) false else {
+                        if (behavior == 1) conn.onServiceDisconnected(name)
+                        else message.replyTo.send(Message.obtain(null, 102).apply {
+                            data = Bundle().apply { putBoolean("ok", true); putString("status", "answer"); putString("answer", "") }
+                        })
+                        true
+                    }
+                })
+                handler.post { conn.onServiceConnected(name, worker.binder) }
+                return true
+            }
+            override fun unbindService(conn: ServiceConnection) { unbinds.incrementAndGet() }
+        }
+        val ctor = DeviceCoach::class.java.getDeclaredConstructor(Context::class.java).apply { isAccessible = true }
+        val method = DeviceCoach::class.java.getDeclaredMethod("request", String::class.java, Continuation::class.java).apply { isAccessible = true }
+        try {
+            val device = ctor.newInstance(isolated)
+            suspend fun ipc(): DeviceRequestResult = withTimeout(5_000) {
+                suspendCoroutineUninterceptedOrReturn<DeviceRequestResult> { continuation ->
+                    method.invoke(device, "QA synthetic transport only", continuation)
+                }
+            }
+            assertEquals(DeviceCoachFailure.BIND_FAILED, ipc().failure)
+            assertEquals(0, unbinds.get())
+            mode.set(1)
+            assertEquals(DeviceCoachFailure.WORKER_DIED, ipc().failure)
+            assertEquals(1, unbinds.get())
+            mode.set(2)
+            assertEquals(DeviceCoachFailure.PROTOCOL, ipc().failure)
+            assertEquals(2, unbinds.get()); assertEquals(3, binds.get())
+            assertFalse(device.state.value.enabled); assertFalse(device.state.value.busy)
+        } finally {
+            prefs.edit().clear().commit(); base.deleteSharedPreferences(id); directory.deleteRecursively()
         }
     }
 }
