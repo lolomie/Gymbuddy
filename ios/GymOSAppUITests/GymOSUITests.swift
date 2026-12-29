@@ -93,6 +93,41 @@ final class GymOSUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Active"].waitForExistence(timeout: 15))
     }
 
+    func testSyntheticCardioEntryEditAndDelete() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-gym.ios.language", "en"]
+        app.launch(); app.tabBars.buttons["Today"].tap()
+        let open = app.buttons["cardio.open"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20))
+        for _ in 0..<4 where !open.isHittable { app.swipeUp() }
+        open.tap(); app.buttons["cardio.add"].tap()
+        let picker = app.buttons["cardio.modality"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 5)); picker.tap()
+        app.buttons["Walking"].tap()
+        let minutes = app.textFields["cardio.minutes"]
+        minutes.tap(); minutes.typeText("7") // fictional test fixture only
+        let done = app.buttons["Done"].firstMatch; if done.exists && done.isHittable { done.tap() }
+        let save = app.buttons["cardio.save"]
+        for _ in 0..<5 where !save.isHittable { app.swipeUp() }
+        XCTAssertTrue(save.isEnabled); save.tap()
+        let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "cardio.row.")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 8)); row.tap()
+        let edit = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "cardio.edit.")).firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 5)); edit.tap()
+        let edited = app.textFields["cardio.minutes"]
+        XCTAssertTrue(edited.waitForExistence(timeout: 5)); edited.tap(); edited.typeText(XCUIKeyboardKey.delete.rawValue + "9")
+        if done.exists && done.isHittable { done.tap() }
+        for _ in 0..<5 where !save.isHittable { app.swipeUp() }
+        save.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        let delete = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "cardio.delete.")).firstMatch
+        if !delete.exists { row.tap() }
+        XCTAssertTrue(delete.waitForExistence(timeout: 5)); delete.tap()
+        let confirmedDelete = app.sheets.buttons["Delete cardio"].firstMatch
+        XCTAssertTrue(confirmedDelete.waitForExistence(timeout: 5)); confirmedDelete.tap()
+        XCTAssertTrue(app.staticTexts["No cardio in this period."].waitForExistence(timeout: 5))
+    }
+
     func testGermanLargeTextRoute() {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(de)", "-gym.ios.language", "de", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]

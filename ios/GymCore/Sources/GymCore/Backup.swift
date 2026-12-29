@@ -3,7 +3,7 @@ import Foundation
 /// iOS core persistence format is versioned independently from Android's bare version-4 snapshot.
 public enum GymBackup {
     public static let format = "gymos-ios-core"
-    public static let version = 1
+    public static let version = 2
     public static let maxBytes = 20 * 1024 * 1024
 
     private struct Envelope: Codable {
@@ -24,6 +24,7 @@ public enum GymBackup {
         "sets": ["id", "move", "pos", "kg", "reps", "rir", "kind", "confirmed"],
         "goals": ["id", "weekly"]
     ]
+    private static let cardioKeys: Set<String> = ["id", "day", "modality", "minutes", "distanceMeters", "intensity", "note"]
     private static let targetKeys: Set<String> = ["count", "low", "high", "seconds", "step"]
 
     private static func checkSize(_ data: Data) throws {
@@ -80,6 +81,13 @@ public enum GymBackup {
         }
     }
 
+    private static func checkNativeShape(_ object: [String: Any], schema: Int) throws {
+        if schema == 1 { try checkCoreShape(object); return }
+        guard Set(object.keys) == coreKeys.union(["cardio"]), let cardio = object["cardio"] as? [[String: Any]],
+              cardio.allSatisfy({ Set($0.keys) == cardioKeys }) else { throw GymCoreError.corruptBackup }
+        try checkCoreShape(object.filter { coreKeys.contains($0.key) })
+    }
+
     public static func encode(_ snapshot: GymSnapshot) throws -> Data {
         let value = try snapshot.validated()
         let data = try encoder().encode(Envelope(format: format, version: version, snapshot: value))
@@ -94,11 +102,11 @@ public enum GymBackup {
             throw GymCoreError.incompatibleFormat
         }
         guard let schema = value["version"] as? Int else { throw GymCoreError.corruptBackup }
-        guard schema == version else { throw GymCoreError.unsupportedVersion(schema) }
+        guard schema == 1 || schema == version else { throw GymCoreError.unsupportedVersion(schema) }
         guard let snapshot = value["snapshot"] as? [String: Any] else { throw GymCoreError.corruptBackup }
-        try checkCoreShape(snapshot)
+        try checkNativeShape(snapshot, schema: schema)
         let envelope = try JSONDecoder().decode(Envelope.self, from: data)
-        guard envelope.version == version && envelope.format == format else { throw GymCoreError.incompatibleFormat }
+        guard envelope.version == schema && envelope.format == format else { throw GymCoreError.incompatibleFormat }
         return try envelope.snapshot.validated()
     }
 
@@ -127,7 +135,9 @@ public enum GymBackup {
     /// Export the Android-compatible training core, not a complete Android backup parity claim.
     public static func exportAndroidV4(_ snapshot: GymSnapshot) throws -> Data {
         let value = try snapshot.validated()
+        guard value.cardio.isEmpty else { throw GymCoreError.unsupportedAndroidData(["cardio"]) }
         var raw = try object(encoder().encode(value))
+        raw.removeValue(forKey: "cardio") // Android v4 cannot represent these records.
         raw["version"] = 4
         for field in androidUnsupported { raw[field] = [] as [Any] }
         let data = Data(try androidJSON(raw).utf8)

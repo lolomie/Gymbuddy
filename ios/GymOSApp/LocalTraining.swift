@@ -60,6 +60,18 @@ final class LocalTrainingModel: ObservableObject {
         _ = await transact { data in _ = try data.startScheduledWorkout(dayID: id) }
     }
 
+    func saveCardio(_ row: CardioSession, existing: Bool) async -> Bool {
+        guard let today = CardioCalendar.epochDay() else { failure = .input; return false }
+        return await transact { data in
+            if existing { try data.editCardio(row, today: today) }
+            else { try data.addCardio(row, today: today) }
+        }
+    }
+
+    func deleteCardio(_ id: String) async -> Bool {
+        await transact { data in try data.removeCardio(id: id) }
+    }
+
     func addSet(sessionID: String, exerciseID: String, kg: Double, reps: Int, rir: Int? = nil) async -> Bool {
         guard snapshot?.live?.id == sessionID, (0.01...3000).contains(kg), kg.isFinite, (1...500).contains(reps), rir.map({ (0...10).contains($0) }) ?? true else {
             failure = .input; return false

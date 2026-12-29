@@ -92,6 +92,7 @@ struct TodayPreview: View {
             .foregroundStyle(GymPalette.onLime)
             .padding(18).frame(maxWidth: .infinity, alignment: .leading)
             .background(GymPalette.lime, in: RoundedRectangle(cornerRadius: 20))
+            CardioEntry()
             GymCard {
                 Text(copy("goal.heading")).font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
                 GymHint(title: copy("goal.detail"))
@@ -156,6 +157,7 @@ struct TrainingPreview: View {
                                 .buttonStyle(.bordered).frame(minHeight: 48).disabled(model.busy).accessibilityIdentifier("workout.start")
                         }
                     }
+                    CardioEntry()
                 }
                 WorkoutHistory(data: data)
             } else if model.busy || model.failure == nil {
@@ -200,7 +202,10 @@ struct ProgressPreview: View {
     var body: some View {
         GymPage {
             GymHeading(title: copy("tab.progress"))
-            if let data = model.snapshot { WorkoutHistory(data: data) }
+            if let data = model.snapshot {
+                CardioEntry()
+                WorkoutHistory(data: data)
+            }
             else { GymHint(title: copy(model.failure == .load ? "error.load" : "workout.loading")) }
             GymFeatureNotice(title: copy("progress.trend"), detail: copy("progress.trend.detail"), icon: "chart.line.uptrend.xyaxis")
             GymFeatureNotice(title: copy("progress.weight"), detail: copy("progress.weight.detail"), icon: "scalemass")
