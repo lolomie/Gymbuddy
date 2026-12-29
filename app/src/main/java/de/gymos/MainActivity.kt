@@ -26,13 +26,15 @@ import kotlinx.coroutines.flow.*
 @HiltAndroidApp
 class GymApp : Application() {
     @Volatile var visible = false
-    @Inject lateinit var database: GymDatabase
+    @Inject lateinit var databaseProvider: Provider<GymDatabase>
+    val database: GymDatabase get() = databaseProvider.get()
 
     override fun onCreate() {
         super.onCreate()
         // The optional native inference process must not open training data or schedule jobs.
         if (isLocalAiProcess(this)) return
         CoroutineScope(Dispatchers.IO).launch {
+            val database = databaseProvider.get()
             val data =
                 try {
                     database.dao().read()
@@ -109,6 +111,7 @@ class GymViewModel @Inject constructor(val store: Store) : ViewModel() {
             CloudCoachBetaHttps(BuildConfig.COACH_URL, consentVersion = CONVERSATION_V2))
     }
     private val deviceCoach = DeviceCoach.get(store.context)
+    internal val deviceCoachState = deviceCoach.state
     private val pauseNetworkCoach = MutableStateFlow(true)
     private val coachAccess = CoachOwnerAccess(store.context)
     val coachFingerprint = coachAccess.fingerprint
@@ -130,6 +133,12 @@ class GymViewModel @Inject constructor(val store: Store) : ViewModel() {
         }
         // Local encrypted state only, including after a disabled/rollback build.
         viewModelScope.launch { cloudConversation.reload() }
+        // A genuine worker failure disables native selection; no automatic retry or cloud switch.
+        viewModelScope.launch {
+            deviceCoach.state.collect { state ->
+                if (!state.enabled && mutableCoachChoice.value.source == CoachSource.DEVICE) chooseSource(CoachSource.OFFLINE)
+            }
+        }
     }
 
     private fun chooseSource(source: CoachSource): CoachChoice {

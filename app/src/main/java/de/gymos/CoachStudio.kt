@@ -155,6 +155,7 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
     val focus = LocalFocusManager.current
     val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     val selected by vm.coachChoice.collectAsState()
+    val deviceStatus by vm.deviceCoachState.collectAsState()
     val conversationStatus by vm.cloudConversation.status.collectAsState()
     var conversationChoice by remember { mutableStateOf<CoachChoice?>(null) }
     var interpreting by remember { mutableStateOf(false) }
@@ -168,7 +169,12 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
             attemptedDevice = false
             value = null
             val request = submittedRun ?: return@produceState
-            val verified = withContext(Dispatchers.Default) { LocalCoach.ask(a, request.question) }
+            val verified = try { withContext(Dispatchers.Default) { LocalCoach.ask(a, request.question) } }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                value = Answer("Unbekannt", "Die lokale Auswertung konnte gerade nicht erstellt werden. Deine Trainingsdaten sind unverändert.", Question(""))
+                return@produceState
+            }
             value = verified
             // Source revisions are captured only by an explicit question/selection.
             // A mode change cancels this producer and can never send the old question again.
@@ -176,7 +182,7 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
                 request.choice != vm.coachChoice.value || request.choice.source == CoachSource.OFFLINE)
                 return@produceState
             if (request.choice.source == CoachSource.DEVICE) {
-                attemptedDevice = verified.deviceCoachPrompt(a.data, request.question) != null
+                attemptedDevice = try { verified.deviceCoachPrompt(a.data, request.question) != null } catch (_: Exception) { false }
                 if (!attemptedDevice) return@produceState
             }
             interpreting = true
@@ -184,7 +190,9 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
                 val explanation = vm.explainCoach(request.choice, verified, a, request.question)
                 if (explanation != null && run?.serial == request.serial && request.choice == vm.coachChoice.value)
                     value = verified.copy(onlineExplanation = explanation)
-            } finally { interpreting = false }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { value = verified }
+            finally { interpreting = false }
         }
     fun submit(question: Question) {
         cancelExplanation = false
@@ -276,7 +284,11 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
                         TextButton({ cancelExplanation = true }) { Text("Abbrechen") }
                     }
                 }
-                if (run?.choice != selected) Hint("Für die neue Coach-Auswahl stelle die Frage erneut.")
+                if (run?.choice != selected) {
+                    if (run?.choice?.source == CoachSource.DEVICE && !deviceStatus.enabled && deviceStatus.message != null)
+                        Hint(deviceStatus.message.orEmpty())
+                    else Hint("Für die neue Coach-Auswahl stelle die Frage erneut.")
+                }
                 ans.options.forEach { e -> Route(e.label) { submit(q.copy(exercise = e.id)) } }
                 if (ans.evidence.isNotEmpty())
                     TextButton({ dialog = "Belege" }) { Text("Grundlage ansehen · ${ans.evidence.size}") }

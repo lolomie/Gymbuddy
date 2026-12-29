@@ -22,6 +22,7 @@ fun DeviceCoachSettings(onLocalPreferenceChanged: (Boolean) -> Unit) {
     val scope = rememberCoroutineScope()
     var importer by remember { mutableStateOf<Job?>(null) }
     var showInfo by remember { mutableStateOf(false) }
+    var technicalStatus by remember { mutableStateOf<String?>(null) }
     var openError by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null && importer?.isActive != true) {
@@ -65,6 +66,8 @@ fun DeviceCoachSettings(onLocalPreferenceChanged: (Boolean) -> Unit) {
                     }
                 }
                 state.message?.let { Hint(it) }
+                if (!state.busy) TextButton(onClick = { scope.launch { technicalStatus = device.technicalStatus() } }) { Text("Technischen Status anzeigen") }
+                technicalStatus?.let { Hint(it); Hint("Nur lokal sichtbar. Keine Fragen, Trainingsdaten oder Protokollinhalte werden übertragen.") }
                 TextButton(onClick = { showInfo = !showInfo }) { Text(if (showInfo) "Weniger anzeigen" else "Datenschutz & Anforderungen") }
                 if (showInfo) {
                     Hint("Qwen3-0.6B (Apache 2.0) verarbeitet ausgewählte Trainingsfakten auf deinem Gerät. Keine Namen, Notizen oder die Freitextfrage im Modell-Prompt. Keine Anmeldung nötig. Der optionale Download öffnet einen Browser; GYM.OS sendet keine Trainingsdaten dorthin. Empfohlen sind ein modernes 64-Bit-ARM-Gerät, mindestens 6 GB RAM und ausreichend freier Speicher. Keine medizinischen Diagnosen oder automatisch geänderten Trainingspläne.")
