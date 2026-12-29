@@ -143,9 +143,12 @@ private fun CoachQuestionFrame(close: () -> Unit, body: @Composable ColumnScope.
     }
 }
 
+@Composable
+fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) = Ask(a, vm, go, null, close)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, onlineKnowledgeClient: OnlineKnowledgeClient? = null, close: () -> Unit) {
+internal fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, onlineKnowledgeClient: OnlineKnowledgeClient?, close: () -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
     var run by remember { mutableStateOf<CoachQuestionRun?>(null) }
     var serial by remember { mutableLongStateOf(0L) }
