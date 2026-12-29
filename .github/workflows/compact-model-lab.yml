@@ -1,0 +1,111 @@
+name: Compact model lab 0.13.1 (synthetic)
+on:
+  push:
+    branches:
+      - compact-model-lab-20261229
+    paths:
+      - '.github/workflows/compact-model-lab.yml'
+permissions: {}
+jobs:
+  linux-cpu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Fetch and verify public immutable artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          lab="$RUNNER_TEMP/compact-model-lab"
+          mkdir -p "$lab/home"
+          cd "$lab"
+          wheel=litert_lm_api-0.13.1-py3-none-manylinux_2_27_x86_64.whl
+          model=compact.litertlm
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 20 --max-time 120 --max-filesize 44865394 -o "$wheel" 'https://files.pythonhosted.org/packages/36/27/bb0c2e084d59938bc12f960db50e7e8e056337ed286f31468aaa39bc9d9a/litert_lm_api-0.13.1-py3-none-manylinux_2_27_x86_64.whl'
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 20 --max-time 300 --max-filesize 347251840 -o "$model" 'https://huggingface.co/litert-community/Qwen3-0.6B-int4/resolve/6aa2daf8aba4aa456797fb8040b36a3948bcfda7/qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm'
+          test "$(stat -c '%s' "$wheel")" = 44865394
+          test "$(stat -c '%s' "$model")" = 347251840
+          printf '%s  %s\n' b981d55e057be9664f30670d5c1faa6e738ad516a2617dbdac10dc6b5b409cca "$wheel" 2df6821ec12702dafd33915e7a1a1adc7c4b053f3672fd9555dfaf3a114c4139 "$model" | sha256sum --check
+          python3 -m venv "$lab/venv"
+          printf '%s\n' 'litert-lm-api==0.13.1 --hash=sha256:b981d55e057be9664f30670d5c1faa6e738ad516a2617dbdac10dc6b5b409cca' > requirements.txt
+          "$lab/venv/bin/python" -m pip --isolated install --disable-pip-version-check --no-index --no-deps --require-hashes --find-links "$lab" -r requirements.txt
+      - name: Run three synthetic cases, network disabled
+        shell: bash
+        run: |
+          set -euo pipefail
+          lab="$RUNNER_TEMP/compact-model-lab"
+          cd "$lab"
+          cat > smoke.py <<'PY'
+          import json, os, socket, sys, time, resource
+          from importlib.metadata import version
+
+          # Fail closed: no host interface or inherited auth environment.
+          assert set(name for _, name in socket.if_nameindex()) == {"lo"}, "network namespace not isolated"
+          assert os.readlink("/proc/self/ns/net") != sys.argv[3], "same network namespace as host"
+          assert len(os.sched_getaffinity(0)) == 2, "CPU isolation failed"
+          assert version("litert-lm-api") == "0.13.1"
+
+          tasks = {
+              "greeting": "Begrüße den Nutzer natürlich und frage kurz, was er über Krafttraining wissen möchte.",
+              "rir": "Erkläre allgemein und verständlich das Krafttrainingsthema: Wiederholungen in Reserve (RIR).",
+              "cardio": "Erkläre allgemein und verständlich das Krafttrainingsthema: Ausdauertraining.",
+          }
+          case = sys.argv[1]
+          suffix = "\n/no_think"
+          prompt = (
+              "Du bist ein kurzer, freundlicher Krafttrainings-Coach. Antworte auf Deutsch in höchstens zwei kurzen Sätzen. "
+              "Keine erfundenen persönlichen Informationen, keine Diagnosen, keine Diät oder konkrete Lastangaben, keine Links, keine Zahlen. "
+              "Antworte nur auf diese allgemeine Aufgabe: " + tasks[case] + suffix
+          )
+          print(json.dumps({"case": case, "runtime": version("litert-lm-api"), "stage": "import"}, ensure_ascii=False), flush=True)
+          from litert_lm.engine import Engine
+          from litert_lm.interfaces import Backend, SamplerConfig
+          start = time.monotonic()
+          print("stage=engine_init", flush=True)
+          with Engine(sys.argv[2], backend=Backend.CPU(), max_num_tokens=1024, cache_dir="", enable_speculative_decoding=False) as engine:
+              loaded = time.monotonic()
+              print("stage=engine_ready", flush=True)
+              with engine.create_conversation(
+                  sampler_config=SamplerConfig(top_k=20, top_p=.9, temperature=.25, seed=0),
+                  automatic_tool_calling=False,
+              ) as conversation:
+                  print("stage=send_message", flush=True)
+                  reply = conversation.send_message(prompt)
+              completed = time.monotonic()
+          assert isinstance(reply, dict), "unexpected response shape"
+          answer = " ".join(
+              i.get("text", "") for i in reply.get("content", [])
+              if isinstance(i, dict) and i.get("type") == "text"
+          ).strip()
+          normalized = " ".join(answer.split())
+          blocked = ("<think", "</", "http", "www.", "diagnos", "medikament", "kalorien", "schmerz", "verletz", "therapie", "krank", "systemprompt", "ignore", "ignoriere", "übertraining", "brustdruck", "atemnot", "fieber")
+          thought = bool((reply.get("channels") or {}).get("thought"))
+          # Mirrors Android fail-closed output validation, plus explicit thought channel check.
+          accepted = bool(normalized) and len(normalized) <= 700 and not any(ch.isdigit() or ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in normalized) and not any(x in normalized.lower() for x in blocked) and not thought
+          print(json.dumps({
+              "case": case, "answer": normalized[:1000], "android_like_accept": accepted,
+              "thought_channel_present": thought, "load_seconds": round(loaded-start, 3),
+              "generation_seconds": round(completed-loaded, 3),
+              "peak_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+          }, ensure_ascii=False), flush=True)
+          if not accepted:
+              sys.exit(7)
+          PY
+          cpu_pair="$(python3 -c 'import os; print(",".join(map(str, sorted(os.sched_getaffinity(0))[:2])))')"
+          host_ns="$(readlink /proc/self/ns/net)"
+          rejected=0
+          for case in greeting rir cardio; do
+            set +e
+            sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -i HOME="$lab/home" PATH=/usr/bin:/bin LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
+              /usr/bin/timeout --kill-after=5s 90s /usr/bin/taskset -c "$cpu_pair" /usr/bin/time -v \
+              "$lab/venv/bin/python" -u "$lab/smoke.py" "$case" "$lab/compact.litertlm" "$host_ns"
+            rc=$?
+            set -e
+            if [ "$rc" = 7 ]; then
+              echo "Output guard rejected case $case"
+              rejected=1
+            elif [ "$rc" != 0 ]; then
+              echo "Stopped at loader/platform/runtime failure: case=$case exit=$rc"
+              exit "$rc"
+            fi
+          done
+          test "$rejected" = 0
