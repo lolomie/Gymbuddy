@@ -28,4 +28,18 @@ class DeviceCoachRecoveryTest {
         val filtered=acceptedDeviceRequest(true,"answer","10 Wiederholungen")
         assertNull(filtered.failure);assertNull(acceptedDeviceCoachExplanation(filtered.answer))
     }
+    @Test fun diagnosticsAreBoundedAndNeverIncludeArbitraryText() {
+        val fixed="GENERATE|OUTPUT_LIMIT|LT1S|LT5S|LT15S|LT30S|1|1"
+        val parsed=checkNotNull(DeviceWorkerDiagnostic.parse(fixed))
+        assertEquals(fixed,parsed.encode())
+        assertTrue(parsed.display().contains("OUTPUT_LIMIT"))
+        assertTrue(parsed.display().contains("Denkkanal: ja"))
+        for(bad in listOf(null,"",fixed+"|private",fixed.replace("GENERATE","private"),fixed.replace("LT1S","999999"),fixed.replace("OUTPUT_LIMIT","raw error"),fixed.replace("|1|1","|1|true"),"x".repeat(129))) {
+            assertNull(DeviceWorkerDiagnostic.parse(bad))
+        }
+        val fallback=acceptedDeviceRequest(false,"rejected",null).copy(workerDiagnostic=parsed)
+        assertEquals(DeviceCoachFailure.REJECTED,fallback.failure)
+        assertFalse(fallback.failure!!.requiresRetry)
+        assertNull(fallback.answer)
+    }
 }

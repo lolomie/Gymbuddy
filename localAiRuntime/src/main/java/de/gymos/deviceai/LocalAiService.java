@@ -12,6 +12,8 @@ import android.os.RemoteException;
 import com.google.ai.edge.litertlm.Backend;
 import com.google.ai.edge.litertlm.Conversation;
 import com.google.ai.edge.litertlm.ConversationConfig;
+import com.google.ai.edge.litertlm.Content;
+import com.google.ai.edge.litertlm.Role;
 import com.google.ai.edge.litertlm.Engine;
 import com.google.ai.edge.litertlm.EngineConfig;
 import com.google.ai.edge.litertlm.MessageCallback;
@@ -37,7 +39,19 @@ public final class LocalAiService extends Service {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private static final class Request extends AtomicBoolean {
         final String id;
+        final long started = android.os.SystemClock.elapsedRealtime();
+        volatile long verifyDone = -1, initDone = -1, generateStart = -1, firstText = -1;
+        volatile String phase = "START", detail = "NONE";
+        volatile boolean sawText, sawThought;
         Request(String id) { this.id = id; }
+        String bucket(long elapsed) {
+            if (elapsed < 0) return "UNKNOWN";
+            if (elapsed < 1000) return "LT1S";
+            if (elapsed < 5000) return "LT5S";
+            if (elapsed < 15000) return "LT15S";
+            if (elapsed < 30000) return "LT30S";
+            return "GE30S";
+        }
     }
     private final AtomicReference<Request> active = new AtomicReference<>();
     private final Messenger inbound = new Messenger(new Handler(Looper.getMainLooper(), this::handle));
@@ -76,7 +90,7 @@ public final class LocalAiService extends Service {
                 catch (InferenceTimedOut ignored) { status = "timeout"; }
                 catch (Exception | LinkageError | OutOfMemoryError ignored) { status = "runtime"; }
                 finally { active.compareAndSet(cancelled, null); }
-                reply(target, cancelled.get() ? null : result, cancelled.get() ? "interrupted" : status);
+                reply(target, cancelled.get() ? null : result, cancelled.get() ? "interrupted" : status, cancelled);
             });
         } catch (java.util.concurrent.RejectedExecutionException ignored) {
             active.compareAndSet(cancelled, null);
@@ -104,12 +118,23 @@ public final class LocalAiService extends Service {
     }
     @Override public void onDestroy() { cancel(); worker.shutdown(); super.onDestroy(); }
 
-    private static void reply(Messenger target, String result, String status) {
+    private static void reply(Messenger target, String result, String status) { reply(target,result,status,null); }
+    private static void reply(Messenger target, String result, String status, Request request) {
         Message msg = Message.obtain(null, RESULT);
         Bundle data = new Bundle();
         data.putBoolean("ok", result != null && "answer".equals(status));
         data.putString("status", status);
         if (result != null) data.putString("answer", result);
+        if (request != null) {
+            data.putString("workerPhase", request.phase);
+            data.putString("workerDetail", request.detail);
+            data.putString("verifyTime", request.bucket(request.verifyDone < 0 ? -1 : request.verifyDone-request.started));
+            data.putString("initTime", request.bucket(request.initDone < 0 || request.verifyDone < 0 ? -1 : request.initDone-request.verifyDone));
+            data.putString("firstTextTime", request.bucket(request.firstText < 0 || request.generateStart < 0 ? -1 : request.firstText-request.generateStart));
+            data.putString("totalTime", request.bucket(android.os.SystemClock.elapsedRealtime()-request.started));
+            data.putBoolean("sawText", request.sawText);
+            data.putBoolean("sawThought", request.sawThought);
+        }
         msg.setData(data);
         try { target.send(msg); } catch (RemoteException | RuntimeException ignored) { }
     }
@@ -179,14 +204,15 @@ public final class LocalAiService extends Service {
         }
     }
 
-    private String infer(String prompt, AtomicBoolean cancelled) throws Exception {
+    private String infer(String prompt, Request cancelled) throws Exception {
         if (!isDedicatedProcess()) throw new IllegalStateException();
-        phase("verify");
+        cancelled.phase = "VERIFY"; phase("verify");
         File model = new File(new File(getNoBackupFilesDir(), "local-coach"), "qwen3-0.6b.litertlm");
         if (!verify(model, cancelled)) {
             if (cancelled.get()) return null;
-            throw new IllegalStateException();
+            cancelled.detail = "MODEL_INTEGRITY"; throw new IllegalStateException();
         }
+        cancelled.verifyDone = android.os.SystemClock.elapsedRealtime();
         if (cancelled.get()) return null;
         // CPU is the conservative portable default; no vendor GPU libraries or network required.
         File cache = new File(getCacheDir(), "local-ai-runtime");
@@ -194,7 +220,7 @@ public final class LocalAiService extends Service {
         String block = resourceBlock();
         if (block != null) throw new ResourceUnavailable(block);
         if (cancelled.get()) return null;
-        phase("initialize");
+        cancelled.phase = "INITIALIZE"; phase("initialize");
         Engine.Companion.setNativeMinLogSeverity(LogSeverity.INFINITY);
         Engine engine = new Engine(new EngineConfig(model.getAbsolutePath(), new Backend.CPU(2),
                 null, null, 1536, null, cache.getAbsolutePath()));
@@ -204,42 +230,47 @@ public final class LocalAiService extends Service {
         try {
             engine.initialize();
             initialized = true;
+            cancelled.initDone = android.os.SystemClock.elapsedRealtime();
             if (cancelled.get()) return null;
             ConversationConfig config = new ConversationConfig(null, Collections.emptyList(),
                     Collections.emptyList(), new SamplerConfig(20, 0.9, 0.25, 0), false,
                     null, Collections.emptyMap(), null);
-            phase("conversation");
+            cancelled.phase = "CONVERSATION"; phase("conversation");
             conversation = engine.createConversation(config);
-            StringBuilder output = new StringBuilder();
-            AtomicBoolean bad = new AtomicBoolean(false);
-            AtomicBoolean runtimeError = new AtomicBoolean(false);
+            SafeTextAccumulator output = new SafeTextAccumulator(MAX_OUTPUT);
             CountDownLatch done = new CountDownLatch(1);
             callbackPending = true;
             // Qwen3's documented non-thinking soft switch. Bound total engine
             // context, streamed characters and elapsed time because v0.13.1 has no
             // separate ThinkingConfig or maxOutputToken setting.
-            phase("generate");
+            cancelled.phase = "GENERATE"; phase("generate");
+            cancelled.generateStart = android.os.SystemClock.elapsedRealtime();
             conversation.sendMessageAsync(prompt + "\n/no_think", new MessageCallback() {
                 @Override public void onMessage(com.google.ai.edge.litertlm.Message message) {
-                    synchronized (output) {
-                        if (bad.get() || cancelled.get()) return;
-                        try {
-                            String chunk = message.getContents().toString();
-                            if (!message.getToolCalls().isEmpty() || output.length() + chunk.length() > MAX_OUTPUT) {
-                                bad.set(true);
-                            } else output.append(chunk);
-                        } catch (RuntimeException | LinkageError ignored) {
-                            runtimeError.set(true); bad.set(true);
+                    if (cancelled.get()) return;
+                    try {
+                        if (message.getRole() != Role.MODEL) { output.reject(SafeTextAccumulator.Stop.UNSUPPORTED); return; }
+                        if (!message.getToolCalls().isEmpty()) { output.reject(SafeTextAccumulator.Stop.TOOL_CALL); return; }
+                        for (String channel : message.getChannels().keySet()) {
+                            if (!"thought".equals(channel)) { output.reject(SafeTextAccumulator.Stop.UNSUPPORTED); return; }
+                            output.thought(); // Do not access or store the channel value.
                         }
-                    }
+                        for (Content content : message.getContents().getContents()) {
+                            if (!(content instanceof Content.Text)) { output.reject(SafeTextAccumulator.Stop.UNSUPPORTED); return; }
+                            String text = ((Content.Text) content).getText();
+                            output.append(text);
+                            if (output.sawText() && cancelled.firstText < 0)
+                                cancelled.firstText = android.os.SystemClock.elapsedRealtime();
+                        }
+                    } catch (RuntimeException | LinkageError ignored) { output.reject(SafeTextAccumulator.Stop.CALLBACK_ERROR); }
                 }
-                @Override public void onDone() { done.countDown(); }
-                @Override public void onError(Throwable error) { runtimeError.set(true); bad.set(true); done.countDown(); }
+                @Override public void onDone() { output.done(); done.countDown(); }
+                @Override public void onError(Throwable error) { output.error(); done.countDown(); }
             }, Collections.emptyMap());
             long deadline = android.os.SystemClock.elapsedRealtime() + 30_000L;
             while (!done.await(100, TimeUnit.MILLISECONDS)) {
-                if (cancelled.get() || bad.get() || android.os.SystemClock.elapsedRealtime() >= deadline) {
-                    timedOut = !cancelled.get() && !bad.get() && android.os.SystemClock.elapsedRealtime() >= deadline;
+                if (cancelled.get() || output.stop() != SafeTextAccumulator.Stop.NONE || android.os.SystemClock.elapsedRealtime() >= deadline) {
+                    timedOut = !cancelled.get() && output.stop() == SafeTextAccumulator.Stop.NONE && android.os.SystemClock.elapsedRealtime() >= deadline;
                     conversation.cancelProcess();
                     if (!done.await(3, TimeUnit.SECONDS)) {
                         // Never close native objects while a generation callback is still live.
@@ -251,11 +282,17 @@ public final class LocalAiService extends Service {
                 }
             }
             callbackPending = false;
+            cancelled.sawText = output.sawText();
+            cancelled.sawThought = output.sawThought();
+            cancelled.detail = output.stop().name();
             if (cancelled.get()) return null;
-            if (timedOut) throw new InferenceTimedOut();
-            if (runtimeError.get()) throw new IllegalStateException();
-            if (bad.get()) return null;
-            synchronized (output) { return output.toString().trim(); }
+            if (timedOut) { cancelled.detail = "TIMEOUT"; throw new InferenceTimedOut(); }
+            if (output.stop() == SafeTextAccumulator.Stop.CALLBACK_ERROR) throw new IllegalStateException();
+            if (output.stop() != SafeTextAccumulator.Stop.NONE) return null;
+            String answer = output.answer();
+            cancelled.phase = "OUTPUT";
+            if (answer == null || answer.isEmpty()) cancelled.detail = "OUTPUT_EMPTY";
+            return answer;
         } finally {
             if (!callbackPending) {
                 try { if (conversation != null) conversation.close(); }

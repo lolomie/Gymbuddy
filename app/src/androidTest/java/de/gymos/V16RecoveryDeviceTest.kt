@@ -137,7 +137,17 @@ class V16RecoveryDeviceTest {
                     if (message.what != 100) false else {
                         if (behavior == 1) conn.onServiceDisconnected(name)
                         else message.replyTo.send(Message.obtain(null, 102).apply {
-                            data = Bundle().apply { putBoolean("ok", true); putString("status", "answer"); putString("answer", "") }
+                            data = Bundle().apply {
+                                if (behavior == 2) { putBoolean("ok", true); putString("status", "answer"); putString("answer", "") }
+                                else {
+                                    putBoolean("ok", false); putString("status", "rejected")
+                                    putString("workerPhase", if (behavior == 3) "GENERATE" else "private fixture")
+                                    putString("workerDetail", "OUTPUT_LIMIT")
+                                    putString("verifyTime", "LT1S"); putString("initTime", "LT5S")
+                                    putString("firstTextTime", "LT15S"); putString("totalTime", "LT30S")
+                                    putBoolean("sawText", true); putBoolean("sawThought", false)
+                                }
+                            }
                         })
                         true
                     }
@@ -164,6 +174,14 @@ class V16RecoveryDeviceTest {
             mode.set(2)
             assertEquals(DeviceCoachFailure.PROTOCOL, ipc().failure)
             assertEquals(2, unbinds.get()); assertEquals(3, binds.get())
+            mode.set(3)
+            val capped=ipc(); assertEquals(DeviceCoachFailure.REJECTED,capped.failure)
+            assertEquals("OUTPUT_LIMIT",capped.workerDiagnostic?.detail)
+            assertNull(capped.answer)
+            mode.set(4)
+            val malformed=ipc(); assertEquals(DeviceCoachFailure.REJECTED,malformed.failure)
+            assertNull(malformed.workerDiagnostic)
+            assertEquals(4, unbinds.get()); assertEquals(5, binds.get())
             assertFalse(device.state.value.enabled); assertFalse(device.state.value.busy)
         } finally {
             prefs.edit().clear().commit(); base.deleteSharedPreferences(id); directory.deleteRecursively()

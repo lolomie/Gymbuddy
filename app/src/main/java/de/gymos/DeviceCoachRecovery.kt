@@ -31,7 +31,29 @@ internal fun deviceCoachStartup(previouslyEnabled: Boolean, pending: Boolean, up
     updated && previouslyEnabled -> DeviceCoachStartup(false, DeviceCoachFailure.SAFETY_UPDATE)
     else -> DeviceCoachStartup(previouslyEnabled, null)
 }
-internal data class DeviceRequestResult(val answer: String? = null, val failure: DeviceCoachFailure? = null)
+internal data class DeviceRequestResult(val answer: String? = null, val failure: DeviceCoachFailure? = null,
+    val workerDiagnostic: DeviceWorkerDiagnostic? = null)
+/** Strictly bounded metadata, never a prompt, model answer, arbitrary error or raw trace. */
+internal data class DeviceWorkerDiagnostic private constructor(
+    val phase: String, val detail: String, val verify: String, val initialize: String,
+    val firstText: String, val total: String, val sawText: Boolean, val sawThought: Boolean,
+) {
+    fun encode(): String = listOf(phase, detail, verify, initialize, firstText, total,
+        if (sawText) "1" else "0", if (sawThought) "1" else "0").joinToString("|")
+    fun display(): String = "KI-Schritt: $phase · $detail. Zeiten: Prüfung $verify, Start $initialize, erster Text $firstText, gesamt $total. Text: ${if (sawText) "ja" else "nein"}, separater Denkkanal: ${if (sawThought) "ja" else "nein"}."
+    companion object {
+        private val phases = setOf("START","VERIFY","INITIALIZE","CONVERSATION","GENERATE","OUTPUT")
+        private val details = setOf("NONE","MODEL_INTEGRITY","OUTPUT_LIMIT","UNSUPPORTED","TOOL_CALL","CALLBACK_ERROR","TIMEOUT","OUTPUT_EMPTY")
+        private val times = setOf("UNKNOWN","LT1S","LT5S","LT15S","LT30S","GE30S")
+        fun parse(wire: String?): DeviceWorkerDiagnostic? {
+            if (wire == null || wire.length > 128) return null
+            val v = wire.split('|')
+            if (v.size != 8 || v[0] !in phases || v[1] !in details ||
+                v.subList(2,6).any { it !in times } || v[6] !in setOf("0","1") || v[7] !in setOf("0","1")) return null
+            return DeviceWorkerDiagnostic(v[0],v[1],v[2],v[3],v[4],v[5],v[6]=="1",v[7]=="1")
+        }
+    }
+}
 internal fun acceptedDeviceRequest(ok: Boolean, status: String?, answer: String?): DeviceRequestResult = when {
     ok && status == "answer" && !answer.isNullOrBlank() && answer.length <= 700 -> DeviceRequestResult(answer)
     ok -> DeviceRequestResult(failure = DeviceCoachFailure.PROTOCOL)

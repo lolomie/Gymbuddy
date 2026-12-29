@@ -72,9 +72,15 @@ fun DeviceCoachSettings(onLocalPreferenceChanged: (Boolean) -> Unit) {
             }
         }
         state.message?.let { Hint(it) }
-        if (!state.busy) TextButton(onClick = { scope.launch { technicalStatus = device.technicalStatus() } }) {
-            Text(if (technicalStatus == null) "Technischen Status anzeigen" else "Technischen Status aktualisieren")
-        }
-        technicalStatus?.let { Hint(it); Hint("Nur lokal sichtbar. Keine Fragen, Trainingsdaten oder Protokollinhalte werden übertragen.") }
+        DeviceCoachDiagnosticStatus(state.busy, technicalStatus) { scope.launch { technicalStatus = device.technicalStatus() } }
     }
+}
+
+/** Status rendering is independent of model generation and only requests on explicit tap. */
+@Composable
+internal fun DeviceCoachDiagnosticStatus(busy: Boolean, technicalStatus: String?, onShow: () -> Unit) {
+    if (!busy) TextButton(onClick = onShow) {
+        Text(if (technicalStatus == null) "Technischen Status anzeigen" else "Technischen Status aktualisieren")
+    }
+    technicalStatus?.let { Hint(it); Hint("Nur lokal sichtbar. Keine Fragen, Trainingsdaten oder Protokollinhalte werden übertragen.") }
 }
