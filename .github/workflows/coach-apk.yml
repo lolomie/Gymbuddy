@@ -107,10 +107,11 @@ jobs:
               encoding="ascii",
           )
           signing_key = os.environ["APK_SIGNING_KEY_BASE64"]
-          if signing_key:
-              path = Path.home() / ".android" / "debug.keystore"
-              path.parent.mkdir(parents=True, exist_ok=True)
-              path.write_bytes(base64.b64decode(signing_key, validate=True))
+          if not signing_key:
+              raise SystemExit("Ursprünglicher APK-Signaturschlüssel fehlt. Kein Update veröffentlichen.")
+          path = Path.home() / ".android" / "debug.keystore"
+          path.parent.mkdir(parents=True, exist_ok=True)
+          path.write_bytes(base64.b64decode(signing_key, validate=True))
           PY
 
       - name: Tests, Lint und APK-Build
@@ -128,7 +129,13 @@ jobs:
           APK_ARCHIVE_PASSWORD: ${{ secrets.APK_ARCHIVE_PASSWORD }}
         run: |
           apk=app/build/outputs/apk/debug/app-debug.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+          cert_info="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk")"
+          signed_hashes="$(printf '%s\n' "$cert_info" | sed -n 's/^Signer #[0-9][0-9]* certificate SHA-256 digest: //p')"
+          printf 'APK public SHA-256 certificate: %s\n' "$signed_hashes"
+          if [ "$signed_hashes" != "dda9c537fb257b96805306df24194c45f8597c2d94f412671a67f56d8806503c" ]; then
+            echo "::error::Falsches Update-Zertifikat; APK wird nicht veröffentlicht."
+            exit 1
+          fi
           mkdir -p encrypted
           cp "$apk" encrypted/GYM.OS-Coach-debug.apk
           cd encrypted
