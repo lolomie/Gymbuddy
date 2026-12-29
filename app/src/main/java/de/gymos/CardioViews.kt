@@ -23,23 +23,43 @@ internal fun cardioMeters(raw: String): Int? {
     if (!Regex("(?:[0-9]{1,4}(?:\\.[0-9]{1,3})?|\\.[0-9]{1,3})").matches(text)) return null
     return runCatching { BigDecimal(text).movePointRight(3).intValueExact().takeIf { it in 1..1_000_000 } }.getOrNull()
 }
-internal fun cardioKm(meters: Int): String = BigDecimal.valueOf(meters.toLong(), 3)
-    .stripTrailingZeros().toPlainString().replace('.', ',')
+internal fun cardioKm(meters: Int): String = cardioDisplayKm(meters.toLong(), Locale.GERMANY)
+/** Retain legacy German display exactly, including millimetre precision; never round or group input. */
+internal fun cardioDisplayKm(meters: Long, locale: Locale): String = BigDecimal.valueOf(meters, 3)
+    .stripTrailingZeros().toPlainString().let { if (locale.language == "en") it else it.replace('.', ',') }
 private val cardioDateFormat = DateTimeFormatter.ofPattern("dd.MM.yyyy", Locale.GERMAN)
+internal fun cardioDisplayDate(date: LocalDate, locale: Locale): String =
+    if (locale.language == "en") workoutDateText(date, locale) else date.format(cardioDateFormat)
+
+private fun GymUiStrings.cardioModalityText(type: CardioModality?): String = text(when (type) {
+    CardioModality.WALK -> R.string.cardio_modality_walk
+    CardioModality.RUN -> R.string.cardio_modality_run
+    CardioModality.CYCLE -> R.string.cardio_modality_cycle
+    CardioModality.ELLIPTICAL -> R.string.cardio_modality_elliptical
+    CardioModality.ROW -> R.string.cardio_modality_row
+    CardioModality.SWIM -> R.string.cardio_modality_swim
+    CardioModality.STAIRS -> R.string.cardio_modality_stairs
+    CardioModality.OTHER -> R.string.cardio_modality_other
+    null -> R.string.cardio_modality_fallback
+})
 
 @Composable
 internal fun CardioQuickEntry(stats: Analysis, vm: GymViewModel) {
+    val ui = gymSharedStrings()
     var editing by rememberSaveable { mutableStateOf(false) }
     val today = stats.data.cardio.filter { it.day == stats.today.toEpochDay() }
-    Route("Cardio erfassen", if (today.isEmpty()) "Ausdauer separat protokollieren" else "Heute · ${today.sumOf { it.minutes.toLong() }} Min. erfasst") { editing = true }
+    Route(ui.text(R.string.cardio_capture), if (today.isEmpty()) ui.text(R.string.cardio_quick_empty)
+        else ui.text(R.string.cardio_today_total, today.sumOf { it.minutes.toLong() })) { editing = true }
     if (editing) CardioEditor(stats, vm, close = { editing = false })
 }
 
 @Composable
 internal fun CardioHistoryEntry(stats: Analysis, vm: GymViewModel) {
+    val ui = gymSharedStrings()
     var open by rememberSaveable { mutableStateOf(false) }
     val week = stats.data.cardio.filter { it.day in stats.week.toEpochDay()..stats.today.toEpochDay() }
-    Route("Cardio-Verlauf", if (stats.data.cardio.isEmpty()) "Minuten, Sportart und optionale Distanz" else "Diese Woche · ${week.sumOf { it.minutes.toLong() }} Min.") { open = true }
+    Route(ui.text(R.string.cardio_history), if (stats.data.cardio.isEmpty()) ui.text(R.string.cardio_history_empty_detail)
+        else ui.text(R.string.cardio_week_total, week.sumOf { it.minutes.toLong() })) { open = true }
     if (open) CardioHistory(stats, vm) { open = false }
 }
 
@@ -54,12 +74,14 @@ private fun CardioNumberField(label: String, value: String, decimal: Boolean = f
 @Composable
 internal fun CardioEditor(stats: Analysis, vm: GymViewModel, initial: CardioSession? = null, close: () -> Unit) {
     val context = LocalContext.current
+    val locale = gymSharedPresentationLocale()
+    val ui = gymSharedStrings()
     val today = stats.today
     val id = rememberSaveable(initial?.id) { initial?.id ?: uid() }
     var dateString by rememberSaveable(initial?.id) { mutableStateOf(LocalDate.ofEpochDay(initial?.day ?: today.toEpochDay()).toString()) }
     var modalityKey by rememberSaveable(initial?.id) { mutableStateOf(initial?.modality.orEmpty()) }
     var minutes by rememberSaveable(initial?.id) { mutableStateOf(initial?.minutes?.toString().orEmpty()) }
-    var distance by rememberSaveable(initial?.id) { mutableStateOf(initial?.distanceMeters?.let(::cardioKm).orEmpty()) }
+    var distance by rememberSaveable(initial?.id) { mutableStateOf(initial?.distanceMeters?.let { cardioDisplayKm(it.toLong(), locale) }.orEmpty()) }
     var intensity by rememberSaveable(initial?.id) { mutableStateOf(initial?.intensity?.toString().orEmpty()) }
     var note by rememberSaveable(initial?.id) { mutableStateOf(initial?.note.orEmpty()) }
     var more by rememberSaveable(initial?.id) { mutableStateOf(initial?.intensity != null || !initial?.note.isNullOrBlank()) }
@@ -74,23 +96,25 @@ internal fun CardioEditor(stats: Analysis, vm: GymViewModel, initial: CardioSess
     val distanceValid = modality?.usesDistance != true || distance.isBlank() || parsedDistance != null
     val intensityValid = intensity.isBlank() || (parsedIntensity != null && parsedIntensity in 1..10)
     val valid = candidate?.valid(today) == true && distanceValid && intensityValid
-    Sheet(if (initial == null) "Cardio erfassen" else "Cardio bearbeiten", { if (!saving) close() }) {
-        Label("Deine Ausdauereinheit")
-        Heading("Was hast du gemacht?", 24)
-        Route("Datum", (if (date == today) "Heute · " else "") + date.format(cardioDateFormat)) {
+    Sheet(ui.text(if (initial == null) R.string.cardio_capture else R.string.cardio_edit), { if (!saving) close() }) {
+        Label(ui.text(R.string.cardio_activity_label))
+        Heading(ui.text(R.string.cardio_activity_heading), 24)
+        val dateLabel = cardioDisplayDate(date, locale)
+        Route(ui.text(R.string.cardio_date), if (date == today) ui.text(R.string.cardio_date_today, dateLabel) else dateLabel) {
             if (!saving) DatePickerDialog(context, if (stats.data.light) R.style.GymPickerLight else R.style.GymPickerDark,
                 { _, year, month, day -> dateString = LocalDate.of(year, month + 1, day).toString() }, date.year, date.monthValue - 1, date.dayOfMonth)
                 .apply { datePicker.minDate = 0; datePicker.maxDate = vm.store.clock.millis() }.show()
         }
         if (today.toEpochDay() > 0) TextButton(onClick = { dateString = (if (date == today.minusDays(1)) today else today.minusDays(1)).toString() }, enabled = !saving) {
-            Text(if (date == today.minusDays(1)) "Heute auswählen" else "Gestern auswählen")
+            Text(ui.text(if (date == today.minusDays(1)) R.string.cardio_choose_today else R.string.cardio_choose_yesterday))
         }
-        Label("Sportart")
+        Label(ui.text(R.string.cardio_modality))
         Box {
-            Action((modality?.label ?: "Sportart auswählen") + " ▾") { if (!saving) choosing = true }
+            val modalityLabel = if (modality == null) ui.text(R.string.cardio_choose_modality) else ui.cardioModalityText(modality)
+            Action(ui.text(R.string.cardio_dropdown, modalityLabel)) { if (!saving) choosing = true }
             DropdownMenu(choosing, { choosing = false }) {
                 CardioModality.entries.forEach { type ->
-                    DropdownMenuItem(text = { Text(type.label) }, onClick = {
+                    DropdownMenuItem(text = { Text(ui.cardioModalityText(type)) }, onClick = {
                         modalityKey = type.key
                         if (!type.usesDistance) distance = ""
                         choosing = false
@@ -98,32 +122,35 @@ internal fun CardioEditor(stats: Analysis, vm: GymViewModel, initial: CardioSess
                 }
             }
         }
-        CardioNumberField("Dauer · Minuten", minutes) { minutes = it }
-        if (minutes.isNotBlank() && minutes.toIntOrNull()?.let { it in 1..1440 } != true) Hint("Bitte 1 bis 1.440 Minuten eintragen.")
+        CardioNumberField(ui.text(R.string.cardio_duration), minutes) { minutes = it }
+        if (minutes.isNotBlank() && minutes.toIntOrNull()?.let { it in 1..1440 } != true) Hint(ui.text(R.string.cardio_duration_invalid))
         if (modality?.usesDistance == true) {
-            CardioNumberField("Distanz · km (optional)", distance, decimal = true) { distance = it }
-            if (!distanceValid) Hint("Bitte eine Distanz von 0,001 bis 1.000 km eingeben oder das Feld frei lassen.")
+            CardioNumberField(ui.text(R.string.cardio_distance_optional), distance, decimal = true) { distance = it }
+            if (!distanceValid) Hint(ui.text(R.string.cardio_distance_invalid))
             // Derived from user-entered measurements only; no estimates or wearable data.
             if (parsedDistance != null && minutes.toIntOrNull()?.let { it in 1..1440 } == true && modality in setOf(CardioModality.CYCLE,CardioModality.WALK,CardioModality.RUN)) {
                 val speed = parsedDistance.toDouble() * 0.06 / minutes.toInt()
-                if (speed.isFinite()) Hint("Ø ${speed.fmt()} km/h aus Dauer und Distanz")
+                if (speed.isFinite()) {
+                    val speedLabel = if (locale.language == "en") workoutDecimalText(speed, locale) ?: speed.fmt() else speed.fmt()
+                    Hint(ui.text(R.string.cardio_speed, speedLabel))
+                }
             }
         }
-        TrainingDisclosure("Weitere Angaben", "Intensität und Notiz · optional", more) { more = it }
+        TrainingDisclosure(ui.text(R.string.cardio_more), ui.text(R.string.cardio_more_detail), more) { more = it }
         if (more) {
-            CardioNumberField("Intensität · 1–10 (optional)", intensity) { intensity = it }
-            Hint("Dein persönliches Belastungsgefühl: 1 sehr leicht, 10 sehr anstrengend. Kein gemessener Puls.")
-            if (!intensityValid) Hint("Bitte 1 bis 10 eintragen oder frei lassen.")
+            CardioNumberField(ui.text(R.string.cardio_intensity_optional), intensity) { intensity = it }
+            Hint(ui.text(R.string.cardio_intensity_explanation))
+            if (!intensityValid) Hint(ui.text(R.string.cardio_intensity_invalid))
             OutlinedTextField(note, { input -> note = input.take(500).filter { it == '\n' || !Character.isISOControl(it) } },
-                Modifier.fillMaxWidth(), label = { Text("Notiz (optional)") }, minLines = 2, maxLines = 4, shape = rounded)
+                Modifier.fillMaxWidth(), label = { Text(ui.text(R.string.cardio_note_optional)) }, minLines = 2, maxLines = 4, shape = rounded)
         }
-        Hint("Wird lokal gespeichert. Cardio-Minuten bleiben getrennt von deinen Krafttrainingswerten.")
-        Primary(if (initial == null) "Cardio speichern" else "Änderungen speichern", valid && !saving) {
+        Hint(ui.text(R.string.cardio_local_only))
+        Primary(ui.text(if (initial == null) R.string.cardio_save else R.string.cardio_save_changes), valid && !saving) {
             val row = candidate ?: return@Primary
             saving = true
             vm.runAction({ saving = false; close() }) { try { saveCardio(row) } finally { saving = false } }
         }
-        if (initial != null && !saving) Confirm("Eintrag löschen", "Nur diese Cardio-Einheit endgültig löschen?") {
+        if (initial != null && !saving) Confirm(ui.text(R.string.cardio_delete), ui.text(R.string.cardio_delete_question)) {
             saving = true
             vm.runAction({ saving = false; close() }) { try { deleteCardio(initial.id) } finally { saving = false } }
         }
@@ -132,6 +159,8 @@ internal fun CardioEditor(stats: Analysis, vm: GymViewModel, initial: CardioSess
 
 @Composable
 private fun CardioHistory(stats: Analysis, vm: GymViewModel, close: () -> Unit) {
+    val locale = gymSharedPresentationLocale()
+    val ui = gymSharedStrings()
     var create by rememberSaveable { mutableStateOf(false) }
     var editId by rememberSaveable { mutableStateOf<String?>(null) }
     var period by rememberSaveable { mutableStateOf("Alle") }
@@ -149,37 +178,39 @@ private fun CardioHistory(stats: Analysis, vm: GymViewModel, close: () -> Unit) 
     val rows = stats.data.cardio.filter { it.day in from..stats.today.toEpochDay() }
         .sortedWith(compareByDescending<CardioSession> { it.day }.thenBy { it.id })
     var count by rememberSaveable(period) { mutableIntStateOf(20) }
-    Sheet("Cardio-Verlauf", close) {
-        Label("Ausdauer")
-        WrappedChoices(listOf("Diese Woche", "30 Tage", "Alle"), period) { period = it }
-        Text("${rows.sumOf { it.minutes.toLong() }} Min.", color = Accent, fontSize = 34.sp, lineHeight = 38.sp, fontWeight = FontWeight.Black)
-        Hint("${rows.size} ${if (rows.size == 1) "Cardio-Einheit" else "Cardio-Einheiten"} · Krafttraining und Rekorde bleiben separat.")
-        Primary("Cardio erfassen") { create = true }
-        if (rows.isEmpty()) Hint("Für diesen Zeitraum ist noch keine Cardio-Einheit gespeichert.")
+    Sheet(ui.text(R.string.cardio_history), close) {
+        Label(ui.text(R.string.cardio_endurance))
+        // The saved state keys stay German canonical values, never localized display labels.
+        val periods = listOf("Diese Woche" to ui.text(R.string.cardio_period_week),
+            "30 Tage" to ui.text(R.string.cardio_period_30), "Alle" to ui.text(R.string.cardio_period_all))
+        WrappedChoices(periods.map { it.second }, periods.firstOrNull { it.first == period }?.second ?: periods.last().second) { label ->
+            period = periods.firstOrNull { it.second == label }?.first ?: period
+        }
+        Text(ui.text(R.string.cardio_minutes, rows.sumOf { it.minutes.toLong() }), color = Accent, fontSize = 34.sp, lineHeight = 38.sp, fontWeight = FontWeight.Black)
+        Hint(ui.plural(R.plurals.cardio_count_summary, rows.size, rows.size))
+        Primary(ui.text(R.string.cardio_capture)) { create = true }
+        if (rows.isEmpty()) Hint(ui.text(R.string.cardio_period_empty))
         if (rows.isNotEmpty()) {
-            TrainingDisclosure("Statistik nach Sportart", "Zeit und erfasste Distanz", summaryOpen) { summaryOpen = it }
+            TrainingDisclosure(ui.text(R.string.cardio_stats), ui.text(R.string.cardio_stats_detail), summaryOpen) { summaryOpen = it }
             if (summaryOpen) rows.groupBy { it.modality }.forEach { (key, group) ->
                 val type = CardioModality.entries.firstOrNull { it.key == key }
                 val measured = group.mapNotNull { it.distanceMeters }
-                Heading(type?.label ?: "Cardio", 17)
-                Hint("${group.sumOf { it.minutes.toLong() }} Min. · ${group.size} ${if (group.size == 1) "Einheit" else "Einheiten"}")
-                if (type?.usesDistance == true) Hint(if (measured.isEmpty()) "Distanz nicht erfasst" else
-                    BigDecimal.valueOf(measured.sumOf { it.toLong() }, 3).stripTrailingZeros().toPlainString().replace('.', ',') +
-                    " km erfasst · ${measured.size} von ${group.size} mit Distanz")
+                Heading(ui.cardioModalityText(type), 17)
+                Hint(ui.plural(R.plurals.cardio_group_summary, group.size, group.sumOf { it.minutes.toLong() }, group.size))
+                if (type?.usesDistance == true) Hint(if (measured.isEmpty()) ui.text(R.string.cardio_distance_not_recorded) else
+                    ui.text(R.string.cardio_distance_logged, cardioDisplayKm(measured.sumOf { it.toLong() }, locale), measured.size, group.size))
             }
         }
         rows.take(count).groupBy { it.day }.forEach { (day, entries) ->
-            Heading(LocalDate.ofEpochDay(day).format(cardioDateFormat), 18)
+            Heading(cardioDisplayDate(LocalDate.ofEpochDay(day), locale), 18)
             entries.forEach { row ->
-                val name = CardioModality.entries.firstOrNull { it.key == row.modality }?.label ?: "Cardio"
-                val detail = buildList {
-                    add("${row.minutes} Min.")
-                    row.distanceMeters?.let { add("${cardioKm(it)} km") }
-                    row.intensity?.let { add("Belastung $it/10") }
-                }.joinToString(" · ")
-                Route(name, detail) { editId = row.id }
+                val name = ui.cardioModalityText(CardioModality.entries.firstOrNull { it.key == row.modality })
+                val details = mutableListOf(ui.text(R.string.cardio_minutes, row.minutes))
+                if (row.distanceMeters != null) details.add(ui.text(R.string.cardio_km, cardioDisplayKm(row.distanceMeters.toLong(), locale)))
+                if (row.intensity != null) details.add(ui.text(R.string.cardio_rpe, row.intensity))
+                Route(name, details.joinToString(" · ")) { editId = row.id }
             }
         }
-        if (count < rows.size) Action("Weitere Einheiten laden") { count += 20 }
+        if (count < rows.size) Action(ui.text(R.string.cardio_load_more)) { count += 20 }
     }
 }
