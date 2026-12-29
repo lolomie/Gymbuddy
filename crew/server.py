@@ -181,12 +181,13 @@ async def endpoint(request:Request):
         check(type(p)==dict,422)
         token=request.headers.get('authorization','')
         check(not token or token.startswith('Bearer '),401)
-        result=await run_in_threadpool(rpc,token[7:],p)
+        client_ip=request.headers.get('x-vercel-forwarded-for') if os.getenv('VERCEL')=='1' else (request.client.host if request.client else None)
+        result=await run_in_threadpool(rpc,token[7:],p,client_ip)
         return Response(json.dumps(result,ensure_ascii=False),media_type='application/json',headers={'Cache-Control':'no-store'})
     except (ValueError,TypeError,KeyError,OverflowError,RecursionError,sqlite3.IntegrityError):
         raise HTTPException(422,'Daten prüfen') from None
 
-def rpc(token,p):
+def rpc(token,p,client_ip=None):
     now=int(time.time())
     op=clean(p['op'])
     if op=='capabilities':
@@ -194,6 +195,7 @@ def rpc(token,p):
         return dict(usernameAccounts=usernames.enabled(),registrationEnabled=usernames.registration(),mediaEnabled=bool(media_enabled()))
     if op in usernames.AUTH_OPS|usernames.USER_OPS:
         check(usernames.enabled(),503)
+    if op=='register':check(usernames.registration(),503)
     # Reject hosted media before database access, quotas, decoding or persistence.
     # The client must also gate before transmit: server rejection cannot undo upload.
     media_guard(op,p)
@@ -203,16 +205,21 @@ def rpc(token,p):
     with tx() as db:
         if op=='login' or op in usernames.AUTH_OPS:
             limit(db,'login',now//60,1,45,now+120)
-            if op in usernames.AUTH_OPS:
-                name=usernames.normalize(p['username'])
-                limit(db,'username-auth:'+digest(name),now//900,1,8,now+1800)
-                if op=='register':limit(db,'registration',now//DAY,1,30,now+DAY)
+            if usernames.enabled():
+                expires=(now//900+2)*900
+                limit(db,'auth-ip',usernames.ip_bucket(client_ip,now,'auth'),1,12,expires)
+                if op=='register':
+                    limit(db,'registration-ip',usernames.ip_bucket(client_ip,now,'register'),1,4,expires)
+            if op=='register':limit(db,'registration',now//DAY,1,30,now+DAY)
         else:
             session=db.execute('select person from session where hash=? and expires>?',(digest(token),now)).fetchone()
             check(session,401)
             limit(db,'calls:'+session[0],now//60,1,45,now+120)
             if op in ('discover','friend_request'):
                 limit(db,'discovery:'+session[0],now//DAY,1,30,now+DAY)
+    if op in usernames.AUTH_OPS:
+        name=usernames.normalize(p['username'])
+        with tx() as db:limit(db,'username-auth:'+digest(name),now//900,1,8,now+1800)
     check(not any(k in p for k in ['actor','author','owner','role','user_id']))
     with tx() as db:
         q=db.execute
@@ -226,6 +233,7 @@ def rpc(token,p):
             h=digest(clean(p['code'],80))
             invite=q('select * from invite where hash=? and issuer is null',(h,)).fetchone()
             check(invite,401)
+            if usernames.enabled():check(invite['login'] is not None,503)
             if invite['login']:
                 check(not q('select 1 from username_account where person=?',(invite['login'],)).fetchone(),401)
             q('delete from invite where hash=?',(h,))

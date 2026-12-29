@@ -31,6 +31,10 @@ fun DeviceCoachSettings(onLocalPreferenceChanged: (Boolean) -> Unit) {
     }
     Panel {
         Heading("Geräte-KI")
+        Hint("Basis · ohne Modelldownload, Konto oder Internet. Der regelbasierte Offline-Coach bleibt immer verfügbar.")
+        TextButton(onClick = { onLocalPreferenceChanged(false) }) { Text("Basis-Coach verwenden") }
+        Hint("Lite · ${DeviceCoachTiers.liteBlockReason}")
+        Text("Standard · Qwen3-0.6B")
         when {
             !state.runtimeAvailable -> Hint("In diesem Build nicht enthalten. Der Offline-Coach funktioniert weiterhin.")
             !state.supportedDevice -> Hint("Dieses Gerät erfüllt die aktuellen Anforderungen nicht. Der Offline-Coach bleibt verfügbar.")
@@ -42,21 +46,21 @@ fun DeviceCoachSettings(onLocalPreferenceChanged: (Boolean) -> Unit) {
                     Action("Abbrechen") { importer?.cancel() }
                 } ?: run {
                     if (state.installed) {
-                        Toggle("Geräte-KI bevorzugen", state.enabled) {
+                        Toggle("Standard-KI verwenden", state.enabled) {
                             onLocalPreferenceChanged(it)
                         }
-                        Hint("Geräte-KI sendet nichts an die Cloud. Beim Wechsel bleibt die belegte Offline-Antwort aktiv, bis du Cloud-KI ausdrücklich auswählst.")
+                        Hint("Aus = Basis-Coach. Standard verarbeitet lokal und wechselt bei Modell- oder Ressourcenfehlern zur Basis, niemals automatisch zur Cloud.")
                         if (!state.busy) Confirm("Modell entfernen", "Nur das heruntergeladene KI-Modell und seinen Cache löschen? Deine Trainingsdaten bleiben erhalten.") {
                             onLocalPreferenceChanged(false)
                             scope.launch { device.removeModel() }
                         }
                     } else {
-                        Primary("Modell importieren", !state.busy) { picker.launch(arrayOf("*/*")) }
+                        Primary("Standard importieren", !state.busy && DeviceCoachTiers.canOfferDownload(DeviceCoachTier.STANDARD, state.supportedDevice)) { picker.launch(arrayOf("*/*")) }
                         TextButton(onClick = {
                             openError = runCatching {
                                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(DeviceCoachArtifact.URL)))
                             }.isFailure
-                        }) { Text("Modell herunterladen") }
+                        }, enabled = DeviceCoachTiers.canOfferDownload(DeviceCoachTier.STANDARD, state.supportedDevice)) { Text("Standard herunterladen") }
                         if (openError) Hint("Kein Browser verfügbar. Importiere die geprüfte Modelldatei manuell.")
                     }
                 }

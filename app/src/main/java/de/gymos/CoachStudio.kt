@@ -155,6 +155,8 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
     val focus = LocalFocusManager.current
     val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     val selected by vm.coachChoice.collectAsState()
+    val conversationStatus by vm.cloudConversation.status.collectAsState()
+    var conversationChoice by remember { mutableStateOf<CoachChoice?>(null) }
     var interpreting by remember { mutableStateOf(false) }
     var attemptedDevice by remember { mutableStateOf(false) }
     var cancelExplanation by remember { mutableStateOf(false) }
@@ -317,6 +319,8 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
                 }
             },
         )
+        if (conversationStatus == CloudCoachBetaStatus.ENABLED && vm.canSendConversation(selected))
+            TextButton({ focus.clearFocus(); conversationChoice = selected }) { Text("Cloud-Frage vorbereiten") }
         if (query != null)
             TextButton({
                 run = null
@@ -330,6 +334,9 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
             "Dein Fragetext bleibt auf diesem Gerät."
             else "Fragetext bleibt lokal. Cloud-KI erhält nur freigegebene Fakten.")
     })
+    conversationChoice?.let { captured ->
+        CloudConversationSheet(vm, a, initial = text, captured = captured) { conversationChoice = null }
+    }
     when (dialog) {
         "Ernährungsquellen" -> Sheet("Ernährungsquellen", { dialog = "" }) {
             Hint("Allgemeine, redaktionell geprüfte Informationen. Links öffnen sich nur auf Wunsch im Browser.")

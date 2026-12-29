@@ -99,11 +99,12 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
                     client.forget { c.stopCrewPush(); close() }
                 }
             } else if (state.usernameAccounts) {
+                Hint("Zum Schutz vor Missbrauch wird bei diesen Anfragen ein kurzlebiger, pseudonymer IP-Prüfwert gespeichert (läuft nach höchstens 30 Minuten ab; wird regelmäßig gelöscht). Dein Training bleibt lokal.")
                 WrappedChoices(listOf("Anmelden", "Konto erstellen", "Zugang wiederherstellen"), authMode) {
                     authMode = it; password = ""; recoveryInput = ""
                 }
                 if (authMode == "Konto erstellen" && !state.registrationEnabled) {
-                    Hint("Die öffentliche Registrierung ist noch nicht freigeschaltet.")
+                    Hint("Die Anmeldung neuer Konten ist momentan geschlossen.")
                 } else {
                     Field("Benutzername", username) { username = it.trim().lowercase(java.util.Locale.ROOT).take(24) }
                     if (authMode == "Konto erstellen") {

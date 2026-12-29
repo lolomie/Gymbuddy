@@ -44,7 +44,10 @@ internal fun Analysis.reviewCompleted(session: WorkoutSession): SessionReview? {
         SessionExerciseReview(ex,e.work,prior,current,delta,projection)
     }
     val positives = buildList {
-        if (rows.isNotEmpty()) add("${rows.size} bestätigte Arbeitssätze und ${rows.sumOf { it.reps }} Wiederholungen gespeichert.")
+        if (rows.isNotEmpty()) {
+            val count = rows.size; val reps = rows.sumOf { it.reps }
+            add("$count ${if (count == 1) "bestätigter Arbeitssatz" else "bestätigte Arbeitssätze"} und $reps ${if (reps == 1) "Wiederholung" else "Wiederholungen"} gespeichert.")
+        }
         review.filter { (it.delta ?: 0) > 0 }.maxByOrNull { it.delta ?: 0 }?.let { add("${it.exercise.name}: ${it.delta} Wiederholungen mehr bei gleicher Last, Satzvorgabe und Reserve.") }
         val record = records.firstOrNull { it.effort.session.id == session.id }
         if (record != null) add("Bestleistung: ${data.exercise(record.effort.exercise).name} · ${record.title} · ${record.value}.")

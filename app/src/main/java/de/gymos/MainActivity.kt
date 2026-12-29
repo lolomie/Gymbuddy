@@ -104,6 +104,10 @@ class GymViewModel @Inject constructor(val store: Store) : ViewModel() {
             .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     internal val cloudCoachBeta by lazy { CloudCoachBeta(store.context) }
+    internal val cloudConversation by lazy {
+        CloudCoachBeta(EncryptedCloudCoachBetaStorage(store.context, "conversation-v2", CONVERSATION_V2),
+            CloudCoachBetaHttps(BuildConfig.COACH_URL, consentVersion = CONVERSATION_V2))
+    }
     private val deviceCoach = DeviceCoach.get(store.context)
     private val pauseNetworkCoach = MutableStateFlow(true)
     private val coachAccess = CoachOwnerAccess(store.context)
@@ -124,6 +128,8 @@ class GymViewModel @Inject constructor(val store: Store) : ViewModel() {
             coachAccess.reload()
             cloudCoachBeta.reload()
         }
+        // Local encrypted state only, including after a disabled/rollback build.
+        viewModelScope.launch { cloudConversation.reload() }
     }
 
     private fun chooseSource(source: CoachSource): CoachChoice {
@@ -205,6 +211,16 @@ class GymViewModel @Inject constructor(val store: Store) : ViewModel() {
         clearLegacyCloudSelectionsAsync()
     }
 
+    internal fun canSendConversation(choice: CoachChoice): Boolean =
+        CONVERSATION_V2_AUTHORIZED && cloudConversation.configured && !resettingCoach &&
+            mutableCoachChoice.value == choice && choice.source == CoachSource.OFFLINE &&
+            !deviceCoach.state.value.enabled && cloudConversation.status.value == CloudCoachBetaStatus.ENABLED
+
+    internal suspend fun sendConversation(choice: CoachChoice, confirmed: ConfirmedConversation): String? {
+        if (!canSendConversation(choice)) return null
+        return cloudConversation.converse(confirmed) { canSendConversation(choice) }
+    }
+
     internal suspend fun resetAllCoachData() {
         // Disable first, even if a model import/generation or enrollment is in progress.
         resettingCoach = true
@@ -230,6 +246,13 @@ class GymViewModel @Inject constructor(val store: Store) : ViewModel() {
             }
             try {
                 if (!cloudCoachBeta.revoke()) pending = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                pending = true
+            }
+            try {
+                if (!cloudConversation.revoke()) pending = true
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {

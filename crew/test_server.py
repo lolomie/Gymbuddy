@@ -1,4 +1,4 @@
-import os,tempfile,io,base64,uuid,json
+import os,tempfile,io,base64,uuid,json,time,re
 from concurrent.futures import ThreadPoolExecutor
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -7,11 +7,16 @@ import subprocess,sys
 from unittest.mock import patch
 import server
 
-def call(bearer,op,status=200,**body):
+def call(bearer,op,status=200,_ip="192.0.2.1",**body):
     body.setdefault('request',str(uuid.uuid4()))
-    r=TestClient(server.app).post('/v1',headers={'Authorization':'Bearer '+bearer},json=dict(op=op,**body))
+    r=TestClient(server.app,client=(_ip,50000)).post('/v1',headers={'Authorization':'Bearer '+bearer},json=dict(op=op,**body))
     assert r.status_code==status,(r.status_code,r.text[:60])
     return r.json()
+
+def pilot_env(**overrides):
+    start=int(time.time())-5
+    return dict(CREW_USERNAME_ACCOUNTS='1',CREW_SELF_ENROLLMENT='1',CREW_RATE_PEPPER='ab'*32,
+                CREW_ENROLLMENT_START_UTC=str(start),CREW_ENROLLMENT_END_UTC=str(start+900)) | overrides
 
 def login(name):
     with server.tx() as db:code=server.grant(db)
@@ -318,7 +323,7 @@ class CrewTests(unittest.TestCase):
         with patch.dict(os.environ,CREW_USERNAME_ACCOUNTS='1',CREW_SELF_ENROLLMENT='0'):
             caps=call('', 'capabilities'); self.assertTrue(caps['usernameAccounts']); self.assertFalse(caps['registrationEnabled'])
             call('', 'register',503,username='alice',name='Alice',password='Synthetic-Strong-Password!')
-        with patch.dict(os.environ,CREW_USERNAME_ACCOUNTS='1',CREW_SELF_ENROLLMENT='1'):
+        with patch.dict(os.environ,pilot_env()):
             a,b,c=[register(n)['token'] for n in ('alice','bobby','carol')]
             aid,bid,cid=[pid(x) for x in (a,b,c)]
             call('', 'register',409,username='alice',name='Other',password='Synthetic-Strong-Password!')
@@ -353,8 +358,8 @@ class CrewTests(unittest.TestCase):
                 self.assertIsNone(db.execute('select 1 from friend_request where sender=? or recipient=?',(aid,aid)).fetchone())
 
     def test_username_recovery_and_legacy_login_denied(self):
-        with patch.dict(os.environ,CREW_USERNAME_ACCOUNTS='1',CREW_SELF_ENROLLMENT='1'):
-            a=login('Alice'); aid=pid(a)
+        a=login('Alice'); aid=pid(a)
+        with patch.dict(os.environ,pilot_env()):
             with server.tx() as db: old_invite=server.grant(db,login=aid)
             pw='Synthetic-Strong-Password!'
             claim=call(a,'username_claim',username='alice',password=pw)
@@ -371,3 +376,48 @@ class CrewTests(unittest.TestCase):
             call('', 'recover_username',401,username='alice',password='Another-Synthetic-Password!',recoveryCode=recovery)
             self.assertNotEqual(recovered['recoveryCode'],recovery)
             self.assertEqual(call(recovered['token'],'feed')['username'],'alice')
+
+    def test_pilot_window_and_short_lived_ip_pseudonyms(self):
+        u=server.usernames
+        now=int(time.time())
+        with patch.dict(os.environ,pilot_env(CREW_ENROLLMENT_START_UTC=str(now),CREW_ENROLLMENT_END_UTC=str(now+900))):
+            self.assertFalse(u.registration(now-1));self.assertTrue(u.registration(now));self.assertFalse(u.registration(now+900))
+            with patch.dict(os.environ,CREW_ENROLLMENT_END_UTC=str(now+901)):self.assertFalse(u.registration(now))
+            with patch.dict(os.environ,CREW_RATE_PEPPER='invalid'):self.assertFalse(u.registration(now))
+            self.assertEqual(u.ip_bucket('192.0.2.1',now,'auth'),u.ip_bucket('::ffff:192.0.2.1',now,'auth'))
+            self.assertEqual(u.ip_bucket('2001:db8:0:1::1',now,'auth'),u.ip_bucket('2001:db8:0:1::2',now,'auth'))
+            self.assertNotEqual(u.ip_bucket('2001:db8:0:1::1',now,'auth'),u.ip_bucket('2001:db8:0:2::1',now,'auth'))
+            for bad in (None,'not-an-ip','192.0.2.1,192.0.2.2','fe80::1%local'):
+                with self.assertRaises(server.HTTPException) as e:u.ip_bucket(bad,now,'auth')
+                self.assertEqual(e.exception.status_code,503)
+        with patch.dict(os.environ,pilot_env()):
+            for _ in range(4):call('','register',422,username='INVALID',name='Test',password='Synthetic-Strong-Password!')
+            call('','register',429,username='legit',name='Test',password='Synthetic-Strong-Password!')
+            with server.tx() as db:
+                rows=db.execute("select key,expires from usage where bucket in ('auth-ip','registration-ip')").fetchall()
+                self.assertEqual(len(rows),2)
+                self.assertTrue(all(re.fullmatch(r'[0-9a-f]{64}',r[0]) and now<r[1]<=now+1810 for r in rows))
+                server.cleanup(db,now+1810)
+                self.assertFalse(db.execute("select 1 from usage where bucket in ('auth-ip','registration-ip')").fetchall())
+
+    def test_pilot_account_cap_concurrent_and_no_legacy_creation(self):
+        a=login('Existing');aid=pid(a)
+        with server.tx() as db:
+            old_new=server.grant(db);old_recovery=server.grant(db,login=aid)
+        pw='Synthetic-Strong-Password!'
+        with patch.dict(os.environ,pilot_env(CREW_MAX='999')):
+            call('','login',503,code=old_new,name='Not allowed')
+            resumed=call('','login',code=old_recovery,name='Existing')['token']
+            self.assertEqual(pid(resumed),aid)
+            with server.tx() as db:self.assertIsNotNone(db.execute('select 1 from invite where hash=?',(server.digest(old_new),)).fetchone())
+            def signup(i):
+                r=TestClient(server.app,client=(f'192.0.2.{i+10}',50000)).post('/v1',json=dict(op='register',username=f'pilot{i:02d}',name='Synthetic',password=pw))
+                self.assertIn(r.status_code,(200,429));return (i,r.status_code)
+            with ThreadPoolExecutor(4) as pool:out=list(pool.map(signup,range(12)))
+            self.assertEqual(sum(status==200 for _,status in out),9)
+            with server.tx() as db:self.assertEqual(db.execute('select count(*) from person').fetchone()[0],10)
+            with patch.dict(os.environ,CREW_SELF_ENROLLMENT='0'):
+                call('','login',503,code=old_new,name='Not allowed')
+                call('','register',503,username='closed',name='Closed',password=pw)
+                i=next(i for i,status in out if status==200)
+                self.assertTrue(call('','login_username',username=f'pilot{i:02d}',password=pw)['token'])

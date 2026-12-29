@@ -15,6 +15,7 @@ import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import android.os.Process
+import android.os.PowerManager
 import android.os.StatFs
 import java.io.File
 import java.io.FileOutputStream
@@ -82,14 +83,24 @@ internal class DeviceCoach private constructor(private val context: Context) {
             !Build.SUPPORTED_64_BIT_ABIS.contains("arm64-v8a")) return false
         val info = ActivityManager.MemoryInfo()
         activity.getMemoryInfo(info)
-        return info.totalMem >= DeviceCoachArtifact.MIN_TOTAL_RAM
+        return DeviceCoachTiers.support(
+            DeviceCoachTier.STANDARD, runtime, true, activity.isLowRamDevice, info.totalMem,
+        )
     }
 
-    private fun enoughMemory(): Boolean {
+    private fun enoughResources(): Boolean {
         val manager = activity ?: return false
         val info = ActivityManager.MemoryInfo()
         manager.getMemoryInfo(info)
-        return !info.lowMemory && info.availMem >= DeviceCoachArtifact.MIN_AVAILABLE_RAM
+        val thermalSevere = Build.VERSION.SDK_INT >= 29 &&
+            runCatching {
+                val power = context.getSystemService(PowerManager::class.java) ?: return false
+                power.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE
+            }.getOrDefault(true)
+        return DeviceCoachTiers.canGenerate(
+            DeviceCoachTier.STANDARD, _state.value.enabled, supported(), modelInstalled,
+            info.lowMemory, info.availMem, thermalSevere,
+        )
     }
 
     fun setEnabled(enabled: Boolean) {
@@ -187,8 +198,8 @@ internal class DeviceCoach private constructor(private val context: Context) {
     private suspend fun generate(prompt: String, accept: (String?) -> String?): String? {
         if (!_state.value.enabled || !runtime || !supported() || !modelInstalled || !lock.tryLock()) return null
         try {
-            if (!enoughMemory()) {
-                _state.value = _state.value.copy(message = "Zu wenig freier Arbeitsspeicher. Der Offline-Coach bleibt verfügbar.")
+            if (!enoughResources()) {
+                _state.value = _state.value.copy(message = "Gerade nicht genug freie Ressourcen oder das Gerät ist zu warm. Der Offline-Coach bleibt verfügbar.")
                 return null
             }
             _state.value = _state.value.copy(generating = true, message = null)

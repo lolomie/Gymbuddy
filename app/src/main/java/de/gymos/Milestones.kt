@@ -120,7 +120,7 @@ fun DayResult(stats: Analysis, session: WorkoutSession, vm: GymViewModel) {
             )
         } else Hint(date.short() + " · Kein messbares Arbeitsvolumen")
         review?.let { r ->
-            Hint("Diese Einheit · ${r.volume.fmt()} kg · ${r.sets} Arbeitssätze · ${r.reps} Wdh.")
+            Hint("Diese Einheit · ${r.volume.fmt()} kg · ${r.sets} ${if (r.sets == 1) "Arbeitssatz" else "Arbeitssätze"} · ${r.reps} Wdh.")
             HorizontalDivider(color = Line)
             Label("Coach · aus deinen Trainingsdaten")
             Heading("Dein Trainingsfazit", 24)

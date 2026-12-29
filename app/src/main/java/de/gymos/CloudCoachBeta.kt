@@ -171,10 +171,12 @@ internal interface CloudCoachBetaStorage {
 }
 
 /** Credential and consent state are encrypted together, with no backup or plaintext preference. */
-internal class EncryptedCloudCoachBetaStorage(context: Context, storageId: String = "default") :
+internal class EncryptedCloudCoachBetaStorage(context: Context, storageId: String = "default", private val consentVersion: String = BETA_CONSENT) :
     CloudCoachBetaStorage {
     init {
         require(Regex("[A-Za-z0-9_-]{1,60}").matches(storageId))
+        require(consentVersion in setOf(BETA_CONSENT, CONVERSATION_V2))
+        require((consentVersion == CONVERSATION_V2) == storageId.startsWith("conversation-v2"))
     }
 
     private val lock = Mutex()
@@ -213,7 +215,7 @@ internal class EncryptedCloudCoachBetaStorage(context: Context, storageId: Strin
                 val plaintext = cipher.doFinal(encoded, 12, encoded.size - 12)
                 try {
                     val parts = plaintext.toString(Charsets.US_ASCII).split('|')
-                    if (parts.size != 3 || parts[0] != BETA_CONSENT) return@withLock null
+                    if (parts.size != 3 || parts[0] != consentVersion) return@withLock null
                     CloudCoachBetaRecord(parts[2], CloudCoachBetaStatus.valueOf(parts[1]))
                 } finally {
                     plaintext.fill(0)
@@ -230,7 +232,7 @@ internal class EncryptedCloudCoachBetaStorage(context: Context, storageId: Strin
             cipher.init(Cipher.ENCRYPT_MODE, requireNotNull(key(true)))
             check(cipher.iv.size == 12)
             val plaintext =
-                "$BETA_CONSENT|${record.status.name}|${record.token}".toByteArray(Charsets.US_ASCII)
+                "$consentVersion|${record.status.name}|${record.token}".toByteArray(Charsets.US_ASCII)
             val ciphertext = try {
                 cipher.doFinal(plaintext)
             } finally {
@@ -263,6 +265,7 @@ internal interface CloudCoachBetaGateway {
     suspend fun enroll(token: String, invite: String): Boolean
     suspend fun verify(token: String): Boolean
     suspend fun ask(token: String, payload: CloudCoachBetaRequest): String?
+    suspend fun askConversation(token: String, payload: ClaimedConversation): String? = null
     suspend fun revoke(token: String): Boolean
 }
 
@@ -275,9 +278,11 @@ internal class CloudCoachBetaHttps(
         .followSslRedirects(false)
         .retryOnConnectionFailure(false)
         .build(),
+    private val consentVersion: String = BETA_CONSENT,
+    private val conversationEnabled: Boolean = CONVERSATION_V2_AUTHORIZED,
 ) : CloudCoachBetaGateway {
     private val endpoint = url.toHttpUrlOrNull()?.takeIf {
-        it.isHttps && it.port == 443 && it.username.isEmpty() && it.password.isEmpty() &&
+        consentVersion in setOf(BETA_CONSENT, CONVERSATION_V2) && it.isHttps && it.port == 443 && it.username.isEmpty() && it.password.isEmpty() &&
             it.query == null && it.fragment == null && it.encodedPath == "/api/coach"
     }
     override val configured get() = endpoint != null
@@ -286,7 +291,7 @@ internal class CloudCoachBetaHttps(
         buildJsonObject {
             put("mode", "beta")
             put("action", action)
-            put("consent", BETA_CONSENT)
+            put("consent", consentVersion)
             if (invite != null) put("invite", invite)
         }.toString()
 
@@ -297,17 +302,17 @@ internal class CloudCoachBetaHttps(
     }
 
     override suspend fun enroll(token: String, invite: String): Boolean =
-        CloudCoachBetaCredential.validInvite(invite) &&
+        (consentVersion != CONVERSATION_V2 || conversationEnabled) && CloudCoachBetaCredential.validInvite(invite) &&
             post(token, control("enroll", invite)).confirmed("authorized")
 
     override suspend fun verify(token: String): Boolean =
-        post(token, control("verify")).confirmed("authorized")
+        (consentVersion != CONVERSATION_V2 || conversationEnabled) && post(token, control("verify")).confirmed("authorized")
 
     override suspend fun revoke(token: String): Boolean =
         post(token, control("revoke")).confirmed("revoked")
 
     override suspend fun ask(token: String, payload: CloudCoachBetaRequest): String? {
-        if (!payload.valid()) return null
+        if (consentVersion != BETA_CONSENT || !payload.valid()) return null
         val json = post(token, backupFormat.encodeToString(CloudCoachBetaRequest.serializer(), payload))
         if (json == null || json.keys != setOf("answer")) return null
         val value = json["answer"] as? JsonPrimitive ?: return null
@@ -316,6 +321,16 @@ internal class CloudCoachBetaHttps(
             answer.isNotBlank() && answer.length <= 1_500 &&
                 answer.none { it.isISOControl() && it !in listOf('\n', '\t') }
         }
+    }
+
+    override suspend fun askConversation(token: String, payload: ClaimedConversation): String? {
+        if (consentVersion != CONVERSATION_V2 || !conversationEnabled) return null
+        val wire = payload.wireForTransport() ?: return null
+        val json = post(token, wire) ?: return null
+        if (json.keys != setOf("answer")) return null
+        val value = json["answer"] as? JsonPrimitive ?: return null
+        if (!value.isString) return null
+        return acceptedConversationAnswer(value.content, payload.preview.facts)
     }
 
     private suspend fun post(token: String, payload: String): JsonObject? {
@@ -523,9 +538,18 @@ internal class CloudCoachBeta(
         style: String,
         stillSelected: () -> Boolean = { true },
     ): String? {
+        val payload = answer.cloudCoachBetaRequest(style) ?: return null
+        return guardedAsk(stillSelected) { gateway.ask(it, payload) }
+    }
+
+    suspend fun converse(confirmed: ConfirmedConversation, stillSelected: () -> Boolean): String? {
+        val payload = ClaimedConversation.consume(confirmed) ?: return null
+        return guardedAsk(stillSelected) { acceptedConversationAnswer(gateway.askConversation(it, payload), payload.preview.facts) }
+    }
+
+    private suspend fun guardedAsk(stillSelected: () -> Boolean, request: suspend (String) -> String?): String? {
         if (!configured || blocked.get() || status.value != CloudCoachBetaStatus.ENABLED ||
             !stillSelected()) return null
-        val payload = answer.cloudCoachBetaRequest(style) ?: return null
         return requestLock.withLock {
             if (blocked.get() || status.value != CloudCoachBetaStatus.ENABLED || !stillSelected())
                 return@withLock null
@@ -536,7 +560,7 @@ internal class CloudCoachBeta(
                         !stillSelected()) null
                     else withTimeoutOrNull(BETA_TIMEOUT_MS) {
                         try {
-                            if (!stillSelected()) null else gateway.ask(record.token, payload)
+                            if (!stillSelected()) null else request(record.token)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {

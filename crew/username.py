@@ -1,12 +1,37 @@
 """Optional username beta. No email, password plaintext, or recovery material is persisted."""
-import hashlib,hmac,re,secrets,os
+import hashlib,hmac,re,secrets,os,time,ipaddress
 from fastapi import HTTPException
 
 AUTH_OPS={'register','login_username','recover_username'}
 USER_OPS={'username_claim','discover','friend_request','friend_accept','friend_decline','friend_cancel'}
 DAY=86400
 def enabled(): return os.getenv('CREW_USERNAME_ACCOUNTS')=='1'
-def registration(): return enabled() and os.getenv('CREW_SELF_ENROLLMENT')=='1'
+def rate_pepper():
+    value=os.getenv('CREW_RATE_PEPPER','')
+    return bytes.fromhex(value) if re.fullmatch(r'[0-9a-f]{64}',value) else None
+
+def registration(now=None):
+    if not (enabled() and os.getenv('CREW_SELF_ENROLLMENT')=='1' and rate_pepper()):return False
+    try:
+        start=int(os.environ['CREW_ENROLLMENT_START_UTC']);end=int(os.environ['CREW_ENROLLMENT_END_UTC'])
+    except (ValueError,KeyError):return False
+    now=int(time.time()) if now is None else now
+    return 0<end-start<=900 and start<=now<end
+
+def pilot_cap():
+    try:return max(0,min(10,int(os.getenv('CREW_MAX','10'))))
+    except ValueError:return 0
+
+def ip_bucket(raw,now,scope):
+    pepper=rate_pepper();require(pepper is not None,503)
+    require(type(raw)==str and len(raw)<=45 and '%' not in raw and ',' not in raw,503)
+    try: address=ipaddress.ip_address(raw)
+    except ValueError:raise HTTPException(503,'Anfrage nicht erlaubt') from None
+    if address.version==6 and address.ipv4_mapped is not None:address=address.ipv4_mapped
+    if address.version==6:address=ipaddress.ip_network((address,64),strict=False).network_address
+    slot=now//900
+    return hmac.new(pepper,f'crew-auth-v1:{scope}:{slot}:{address.compressed}'.encode(),hashlib.sha256).hexdigest()
+
 def require(ok,status=403):
     if not ok: raise HTTPException(status,'Anfrage nicht erlaubt')
 def normalize(value):
@@ -34,7 +59,7 @@ def authenticate(db,op,p,now,clean,uid,media_enabled):
     if op=='register':
         require(registration(),503)
         require(not row,409)
-        require(q('select count(*) from person').fetchone()[0]<int(os.getenv('CREW_MAX','10')),429)
+        require(q('select count(*) from person').fetchone()[0]<pilot_cap(),429)
         u=uid()
         q('insert into person(id,name) values(?,?)',(u,clean(p['name'],32)))
         recovery=set_credentials(db,u,username,pw)

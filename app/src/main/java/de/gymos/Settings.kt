@@ -157,7 +157,8 @@ fun Settings(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit, close: 
         CoachSource.CLOUD_OWNER -> "Cloud-KI ausgewählt · Entwicklertest"
         CoachSource.OFFLINE -> "Offline-Coach"
     }
-    val coachChildren = setOf("Geräte-KI", "Cloud-KI", "Persönlicher Entwicklertest", "Motivation")
+    val conversationStatus by vm.cloudConversation.status.collectAsState()
+    val coachChildren = setOf("Geräte-KI", "Cloud-KI", "Persönlicher Entwicklertest", "Motivation", "Cloud-Gespräch")
     fun backSection() {
         if (section in coachChildren) section = "Coach & Motivation"
         else if (section.isNotBlank()) section = "" else close()
@@ -225,9 +226,12 @@ fun Settings(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit, close: 
                     Route("Cloud-KI", "Optionale Beta · Freigabe und Datenschutz") { section = "Cloud-KI" }
                     Route("Persönlicher Entwicklertest", "Separater privater Gerätezugang") { section = "Persönlicher Entwicklertest" }
                 } else Hint("Online-KI ist in diesem Build nicht eingerichtet.")
+                if ((CONVERSATION_V2_AUTHORIZED && vm.cloudConversation.configured) || conversationStatus != CloudCoachBetaStatus.OFF)
+                    Route("Cloud-Gespräch", "Separater Zugang · jede Frage ausdrücklich bestätigen") { section = "Cloud-Gespräch" }
                 Route("Motivation", if(data.options.quotes) "${data.options.persona} · ${data.options.intensity}" else "Aus") { section = "Motivation" }
             }
             "Geräte-KI" -> DeviceCoachSettings(vm::selectDeviceCoach)
+            "Cloud-Gespräch" -> CloudConversationSettings(vm.cloudConversation)
             "Cloud-KI" -> if (onlineCoachConfigured) CloudCoachBetaSettings(vm.cloudCoachBeta, choice.source == CoachSource.CLOUD_BETA, vm::setCloudCoachSelected)
             "Persönlicher Entwicklertest" -> if (onlineCoachConfigured) {
                 val onlineCoach = choice.source == CoachSource.CLOUD_OWNER
