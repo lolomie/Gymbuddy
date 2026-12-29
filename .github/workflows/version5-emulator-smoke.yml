@@ -35,6 +35,24 @@ jobs:
           test -x "$sdkmanager" && test -x "$avdmanager"
           # Standard Android SDK packages only; no model, Google account or user APK.
           "$sdkmanager" --install "platform-tools" "platforms;android-36" "build-tools;35.0.0" "emulator" "system-images;android-35;google_apis;x86_64"
+          # Resolve the previously observed QEMU loader failure on this disposable Ubuntu runner.
+          qemu="$ANDROID_HOME/emulator/qemu/linux-x86_64/qemu-system-x86_64"
+          test -x "$qemu"
+          qemu_libs="$ANDROID_HOME/emulator/lib64:$ANDROID_HOME/emulator/lib64/qt/lib"
+          qemu_ldd() {
+            LD_LIBRARY_PATH="$qemu_libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd "$qemu"
+          }
+          dependencies="$(qemu_ldd)"
+          if grep -Eq '^[[:space:]]*libpulse\.so\.0[[:space:]]*=>[[:space:]]*not found' <<< "$dependencies"; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends libpulse0
+            dependencies="$(qemu_ldd)"
+          fi
+          if grep -F 'not found' <<< "$dependencies"; then
+            echo '::error::QEMU has unresolved shared libraries; stop without guessing additional packages.'
+            exit 1
+          fi
+          echo 'QEMU shared libraries resolved.'
           "$ANDROID_HOME/emulator/emulator" -accel-check
           printf 'no\n' | "$avdmanager" create avd --force --name gymos-ci --package "system-images;android-35;google_apis;x86_64" --device pixel_6
       - name: Compile fresh standard APK and verify no Internet permission
