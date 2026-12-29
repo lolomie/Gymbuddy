@@ -45,7 +45,9 @@ def connect():
     if os.getenv('VERCEL'):
         # Never allow a hosted deployment to fall back to unverified TLS.
         options['sslmode']='verify-full'
-        options['sslrootcert']='system'
+        # Supabase's official project CA is not in ordinary OS trust stores.
+        # Fail closed if the bundled provider CA is missing or rotated.
+        options['sslrootcert']=str(Path(__file__).with_name('supabase-root-ca.crt'))
     return psycopg.connect(dsn,**options)
 
 def init():
