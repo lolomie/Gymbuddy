@@ -276,7 +276,7 @@ fun Confirm(label: String, question: String, action: () -> Unit) {
             ) {
                 Text(label)
             }
-            TextButton({ open = false }, Modifier.fillMaxWidth()) { Text("Abbrechen") }
+            TextButton({ open = false }, Modifier.fillMaxWidth()) { Text(gymSharedText(R.string.shared_cancel)) }
         }
 }
 
@@ -286,7 +286,7 @@ fun Notice(text: String, dismiss: () -> Unit) {
         onDismissRequest = dismiss,
         title = { Label("GYM.OS") },
         text = { Text(text) },
-        confirmButton = { TextButton(dismiss) { Text("OK") } },
+        confirmButton = { TextButton(dismiss) { Text(gymSharedText(R.string.shared_ok)) } },
     )
 }
 
@@ -371,7 +371,7 @@ fun Sheet(title: String, close: () -> Unit, body: @Composable ColumnScope.() -> 
                         IconButton(close) {
                             Icon(
                                 Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                "Zurück",
+                                gymSharedText(R.string.shared_back),
                                 Modifier.graphicsLayer { rotationZ = 180f },
                             )
                         }
@@ -460,7 +460,7 @@ internal fun GymBottomTabs(tabs: List<GymTab>, activeTab: GymTab, canLeave: Bool
                             }
                         }
                         Text(
-                            tab.label,
+                            gymTabText(tab),
                             fontSize = 12.sp,
                             lineHeight = 15.sp,
                             fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Medium,
@@ -578,7 +578,7 @@ fun GymScreen(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit) {
                             ) {
                                 Icon(Icons.Default.PlayArrow, null, tint = Accent)
                                 Text(
-                                    "Training fortsetzen",
+                                    gymSharedText(R.string.shared_resume_training),
                                     Modifier.weight(1f),
                                     color = Accent,
                                     fontWeight = FontWeight.Bold,
@@ -608,7 +608,7 @@ fun GymScreen(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit) {
                         )
                         Box(Modifier.weight(1f)) { Heading("GYM.OS", 19) }
                         IconButton({ settings = true }, enabled = crewCanLeave) {
-                            Icon(painterResource(R.drawable.sliders), "Einstellungen")
+                            Icon(painterResource(R.drawable.sliders), gymSharedText(R.string.shared_settings))
                         }
                     }
                 if (!crewSelected && !training && page != 0) data.live?.let { Clock(it, vm, page == 1) { go(1) } }
@@ -625,7 +625,7 @@ fun GymScreen(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit) {
                         else if (session != null)
                             Workout(stats, session, vm, go,
                                 backFromDetail = { if (detailOrigin == "today") go(0) else go(3) },
-                                detailBackLabel = if (detailOrigin == "today") "Heute" else "Verlauf",
+                                detailBackLabel = if (detailOrigin == "today") gymSharedText(R.string.shared_today) else gymSharedText(R.string.shared_history),
                                 doneFromDetail = { if (detailOrigin == "history") go(3) else go(0) }) {
                                 go(3)
                                 detailOrigin = "completion"
@@ -642,8 +642,8 @@ fun GymScreen(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit) {
                                 1 -> Plans(stats, vm)
                                 2 -> Coach(stats, vm, go)
                                 3 -> {
-                                    if (!history) Title("Fortschritt")
-                                    else TextButton({ history = false }) { Text("‹  Fortschritt") }
+                                    if (!history) Title(gymSharedText(R.string.shared_progress))
+                                    else TextButton({ history = false }) { Text(gymSharedText(R.string.shared_progress_back)) }
                                     if (history) historyState.SaveableStateProvider("history") {
                                         History(stats, vm, go) { detailOrigin = "history"; detail = it }
                                     } else Progress(stats, vm, go)
@@ -693,7 +693,7 @@ fun Drawer(title: String, close: () -> Unit, body: @Composable ColumnScope.() ->
             // Keep the close affordance reachable at 320dp / 200% font, even while the body scrolls.
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { Heading(title, 22) }
-                IconButton(close) { Icon(Icons.Default.Close, "Schließen") }
+                IconButton(close) { Icon(Icons.Default.Close, gymSharedText(R.string.shared_close)) }
             }
             Column(
                 Modifier.fillMaxWidth().weight(1f, fill = false)

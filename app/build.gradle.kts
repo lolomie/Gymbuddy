@@ -12,6 +12,8 @@ plugins {
 
 val withLocalAi = providers.gradleProperty("localAiRuntime").orNull == "true"
 val withAppearancePreview = providers.gradleProperty("appearancePreview").orNull == "true"
+// Translation QA resources enter only deliberately requested debug builds.
+val withLocalePilot = providers.gradleProperty("localePilot").orNull == "true"
 val crewUrl = providers.gradleProperty("crewUrl").orNull.orEmpty()
 require(crewUrl.isEmpty() || crewUrl.matches(Regex("https://[a-zA-Z0-9.-]+(:[0-9]+)?/v1")))
 val withPush = providers.gradleProperty("crewPush").orNull=="true"
@@ -44,6 +46,7 @@ fun javaString(value: String) = buildString {
 
 android {
     sourceSets["debug"].java.srcDir(if (withPush) "src/withPush/java" else "src/noPush/java")
+    if (withLocalePilot) sourceSets["debug"].res.srcDir("src/localePilot/res")
     if (crewUrl.isNotEmpty()) sourceSets["debug"].res.srcDir("src/crew/res")
     sourceSets["release"].java.srcDir("src/noPush/java")
     if (withPush) {
@@ -52,11 +55,13 @@ android {
     else if (coachConfigured) sourceSets["debug"].manifest.srcFile("src/onlineCoach/AndroidManifest.xml")
     buildTypes {
         getByName("debug") {
+            buildConfigField("boolean", "LOCALE_PILOT", withLocalePilot.toString())
             buildConfigField("String", "CREW_URL", javaString(crewUrl))
             buildConfigField("String", "COACH_URL", javaString(coachUrl))
             buildConfigField("boolean", "APPEARANCE_PREVIEW", withAppearancePreview.toString())
         }
         getByName("release") {
+            buildConfigField("boolean", "LOCALE_PILOT", "false")
             buildConfigField("String", "CREW_URL", javaString(""))
             buildConfigField("String", "COACH_URL", javaString(""))
             buildConfigField("boolean", "APPEARANCE_PREVIEW", "false")
@@ -69,7 +74,7 @@ android {
         buildConfigField("boolean", "LOCAL_AI_RUNTIME", withLocalAi.toString())
         minSdk = 26
         targetSdk = 35
-        versionCode = 21
+        versionCode = 22
         versionName = "5.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
