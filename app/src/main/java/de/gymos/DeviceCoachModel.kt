@@ -50,8 +50,16 @@ internal fun copyVerifiedModel(
 }
 
 /** Build a small, entirely local prompt exclusively from the deterministic coach's verified evidence. */
-internal fun Answer.deviceCoachPrompt(data: Snapshot): String? {
-    if (painStop || options.isNotEmpty() || evidence.isEmpty()) return null
+internal fun Answer.deviceCoachPrompt(data: Snapshot, question: Question? = null): String? {
+    if (painStop || options.isNotEmpty()) return null
+    if (kind in setOf("Begrüßung", "Trainingswissen")) {
+        val task = question?.publicConversationTask() ?: return null
+        if (task.greeting != (kind == "Begrüßung")) return null
+        return ("Du bist ein kurzer, freundlicher Krafttrainings-Coach. Antworte auf Deutsch in höchstens zwei kurzen Sätzen. " +
+            "Keine erfundenen persönlichen Informationen, keine Diagnosen, keine Diät oder konkrete Lastangaben, keine Links, keine Zahlen. " +
+            "Antworte nur auf diese allgemeine Aufgabe: ${task.instruction}").takeIf { it.length <= DeviceCoachArtifact.MAX_PROMPT_CHARS }
+    }
+    if (evidence.isEmpty()) return null
     val task = when {
         context.intent == "Bilanz" && kind == "Belegt" -> "Ordne diese bestätigten Trainingseinheiten kurz ein."
         context.intent == "Vergleich" && repetitionsDelta != null -> "Ordne die Veränderung meiner Wiederholungsleistung ein."

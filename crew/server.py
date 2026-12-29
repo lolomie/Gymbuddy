@@ -1,4 +1,5 @@
 """Private, single-host invite beta. No client or web server access to database files."""
+import username as usernames
 import base64, hashlib, io, json, os, secrets, sqlite3, sys, time, uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -78,6 +79,8 @@ def limit(db,bucket,key,n,maximum,end):
     check(db.execute('select total from usage where bucket=? and key=?',(bucket,str(key))).fetchone()[0]<=maximum,429)
 
 def grant(db,issuer=None,team=None,login=None):
+    if login:
+        check(not db.execute('select 1 from username_account where person=?',(login,)).fetchone(),403)
     token=secrets.token_urlsafe(32)
     db.execute('insert into invite values(?,?,?,?,?)',(digest(token),issuer,team,int(time.time())+1800,login))
     return token
@@ -130,7 +133,7 @@ def valid_plan(p):
             check(type(g)==dict and set(g)=={'count','low','high','seconds','step'} and all(type(g[k])==int for k in g if k!='step') and type(g['step']) in (int,float) and 1<=g['count']<=30 and 1<=g['low']<=g['high']<=200 and 0<=g['seconds']<=1800 and .01<=g['step']<=100,422)
 
 def blocked(db,a,b):
-    return db.execute("select 1 from preference where kind='block' and ((a=? and b=?) or (b=? and a=?))",(a,b,b,a)).fetchone()
+    return db.execute("select 1 from preference where kind='block' and ((a=? and b=?) or (b=? and a=?))",(a,b,a,b)).fetchone()
 
 def friends(db,a,b):
     return db.execute('select 1 from pair where a=? and b=?',sorted((a,b))).fetchone() and not blocked(db,a,b)
@@ -186,6 +189,11 @@ async def endpoint(request:Request):
 def rpc(token,p):
     now=int(time.time())
     op=clean(p['op'])
+    if op=='capabilities':
+        check(not token)
+        return dict(usernameAccounts=usernames.enabled(),registrationEnabled=usernames.registration(),mediaEnabled=bool(media_enabled()))
+    if op in usernames.AUTH_OPS|usernames.USER_OPS:
+        check(usernames.enabled(),503)
     # Reject hosted media before database access, quotas, decoding or persistence.
     # The client must also gate before transmit: server rejection cannot undo upload.
     media_guard(op,p)
@@ -193,21 +201,33 @@ def rpc(token,p):
     # cannot evade the request quota by rolling back the mutation transaction.
     # Login attempts share one bounded bucket; edge per-IP limits are still required.
     with tx() as db:
-        if op=='login':
+        if op=='login' or op in usernames.AUTH_OPS:
             limit(db,'login',now//60,1,45,now+120)
+            if op in usernames.AUTH_OPS:
+                name=usernames.normalize(p['username'])
+                limit(db,'username-auth:'+digest(name),now//900,1,8,now+1800)
+                if op=='register':limit(db,'registration',now//DAY,1,30,now+DAY)
         else:
             session=db.execute('select person from session where hash=? and expires>?',(digest(token),now)).fetchone()
             check(session,401)
             limit(db,'calls:'+session[0],now//60,1,45,now+120)
+            if op in ('discover','friend_request'):
+                limit(db,'discovery:'+session[0],now//DAY,1,30,now+DAY)
     check(not any(k in p for k in ['actor','author','owner','role','user_id']))
     with tx() as db:
         q=db.execute
         cleanup(db,now)
+        if usernames.enabled():q('delete from friend_request where expires<=?',(now,))
+        if op in usernames.AUTH_OPS:
+            check(not token)
+            return usernames.authenticate(db,op,p,now,clean,uid,media_enabled)
         if op=='login':
             check(not token)
             h=digest(clean(p['code'],80))
             invite=q('select * from invite where hash=? and issuer is null',(h,)).fetchone()
             check(invite,401)
+            if invite['login']:
+                check(not q('select 1 from username_account where person=?',(invite['login'],)).fetchone(),401)
             q('delete from invite where hash=?',(h,))
             u=invite['login'] or uid()
             if not invite['login']:
@@ -222,13 +242,15 @@ def rpc(token,p):
         session=q('select person from session where hash=?',(digest(token),)).fetchone()
         check(session,401)
         u=session[0]
+        if op=='username_claim':return usernames.claim(db,u,p)
+        if op=='discover':return dict(person=usernames.lookup(db,u,p['username'],blocked))
         if op in ('feed','export'):
             own=op=='export'
             res=dict(id=u,name=q('select name from person where id=?',(u,)).fetchone()[0])
             if own:
                 res['posts']=[dict(r) for r in q('select kind,body,created,expires from post where author=?',(u,))]
                 res['preferences']=dict(q('select push,zone,quiet_start,quiet_end from person where id=?',(u,)).fetchone())
-                return res
+                return usernames.profile(db,u,res) if usernames.enabled() else res
             res['mediaEnabled']=bool(media_enabled())
             res['friends']=[dict(r) for r in q("""select id,name,cast(exists(select 1 from preference where a=? and b=id and kind='mute') as integer) muted from person where id in (select a from pair where b=? union select b from pair where a=?) order by name""",(u,u,u))]
             res['teams']=[]
@@ -266,7 +288,7 @@ def rpc(token,p):
                 row['feedback']=[dict(f) for f in q('select reaction,reply,seen,name from recipient join person on person.id=recipient.person where post=? and (?=1 or recipient.person=?)',(r['id'],int(u==r['author']),u))]
                 res['posts'].append(row)
                 if len(res['posts'])==12:break
-            return res
+            return usernames.profile(db,u,res)
         if op=='logout':
             q('delete from session where person=?',(u,))
             q('delete from outbox where person=?',(u,))
@@ -300,6 +322,8 @@ def mutate(db,u,p,op,post,now):
     q=db.execute
     other=p.get('other')
     team=p.get('team')
+    if op in ('friend_request','friend_accept','friend_decline','friend_cancel'):
+        return usernames.mutate(db,u,p,op,now,blocked,friends)
     if op=='accept':
         h=digest(clean(p['code'],80))
         r=q('select * from invite where hash=? and issuer is not null',(h,)).fetchone()
@@ -316,11 +340,12 @@ def mutate(db,u,p,op,post,now):
             q('insert into pair values(?,?)',sorted((u,v)))
         q('delete from invite where hash=?',(h,))
     elif op in ('block','remove','mute','unmute'):
-        check(other and friends(db,u,other))
+        check(other and (friends(db,u,other) or (op=='block' and usernames.enabled() and other!=u and q('select 1 from person where id=?',(other,)).fetchone())))
         if op in ('block','mute'):q('insert or ignore into preference values(?,?,?)',(u,other,op))
         if op=='unmute':q("delete from preference where a=? and b=? and kind='mute'",(u,other))
         if op in ('remove','block'):
             revoke(db,u,other)
+            if usernames.enabled():usernames.forget_requests(db,u,other)
             q('delete from invite where issuer in (?,?)',(u,other))
     elif op=='team':
         check(q('select count(*) from team where owner=?',(u,)).fetchone()[0]<5,429)

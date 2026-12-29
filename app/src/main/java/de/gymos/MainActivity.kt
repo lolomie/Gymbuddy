@@ -250,12 +250,12 @@ class GymViewModel @Inject constructor(val store: Store) : ViewModel() {
         }
     }
 
-    internal suspend fun explainCoach(choice: CoachChoice, answer: Answer, a: Analysis): String? {
+    internal suspend fun explainCoach(choice: CoachChoice, answer: Answer, a: Analysis, question: Question): String? {
         if (!canSupplement(choice)) return null
         return try {
             val text = when (choice.source) {
                 CoachSource.OFFLINE -> null
-                CoachSource.DEVICE -> deviceCoach.explain(answer, a.data)
+                CoachSource.DEVICE -> deviceCoach.explain(answer, a.data, question)
                 CoachSource.CLOUD_BETA ->
                     cloudCoachBeta.explain(answer, a.data.options.persona) { canSupplement(choice) }
                 CoachSource.CLOUD_OWNER -> {

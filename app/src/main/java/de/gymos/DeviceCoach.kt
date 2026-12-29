@@ -168,16 +168,37 @@ internal class DeviceCoach private constructor(private val context: Context) {
         }
     }
 
-    suspend fun explain(answer: Answer, snapshot: Snapshot): String? {
+    suspend fun explain(answer: Answer, snapshot: Snapshot, question: Question? = null): String? {
+        val prompt = answer.deviceCoachPrompt(snapshot, question) ?: return null
+        return generate(prompt, ::acceptedDeviceCoachExplanation)
+    }
+
+    internal suspend fun generateImpulse(persona: String): String? {
+        val style = when (persona.uppercase(java.util.Locale.ROOT)) {
+            "BEAST" -> "energiegeladen und respektvoll"
+            "MENTOR" -> "warm und ermutigend"
+            "STRATEGIST" -> "klar und strategisch"
+            else -> "motivierend und knapp"
+        }
+        return generate("Schreibe einen einzigen kurzen deutschen Motivationssatz für Krafttraining. Stil: $style. " +
+            "Keine persönliche Behauptung, keine Zahlen, keine Diagnosen, keine Links, kein toxischer Leistungsdruck.", ::validatedGeneratedImpulse)
+    }
+
+    private suspend fun generate(prompt: String, accept: (String?) -> String?): String? {
         if (!_state.value.enabled || !runtime || !supported() || !modelInstalled || !lock.tryLock()) return null
         try {
-            if (!enoughMemory()) return null
-            val prompt = answer.deviceCoachPrompt(snapshot) ?: return null
-            _state.value = _state.value.copy(generating = true)
-            return acceptedDeviceCoachExplanation(withTimeoutOrNull(45_000L) { request(prompt) })
+            if (!enoughMemory()) {
+                _state.value = _state.value.copy(message = "Zu wenig freier Arbeitsspeicher. Der Offline-Coach bleibt verfügbar.")
+                return null
+            }
+            _state.value = _state.value.copy(generating = true, message = null)
+            val result = accept(withTimeoutOrNull(45_000L) { request(prompt) })
+            if (result == null) _state.value = _state.value.copy(message = "Keine passende Modellantwort. Der Offline-Coach bleibt verfügbar.")
+            return result
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
+            _state.value = _state.value.copy(message = "Geräte-KI gerade nicht verfügbar. Der Offline-Coach bleibt verfügbar.")
             return null
         } finally {
             _state.value = _state.value.copy(generating = false)

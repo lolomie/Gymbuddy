@@ -308,3 +308,66 @@ class CrewTests(unittest.TestCase):
         with patch.dict(os.environ,CREW_ENABLED='0'):
             self.assertFalse(worker.dispatch(sent.append))
         self.assertEqual(sent,[])
+
+    def test_username_registration_gates_and_private_friendship(self):
+        def register(name):
+            return call('', 'register', username=name, name=name.title(), password='Synthetic-Strong-Password!')
+        with patch.dict(os.environ,CREW_USERNAME_ACCOUNTS='0',CREW_SELF_ENROLLMENT='0'):
+            self.assertFalse(call('', 'capabilities')['usernameAccounts'])
+            call('', 'register',503,username='alice',name='Alice',password='Synthetic-Strong-Password!')
+        with patch.dict(os.environ,CREW_USERNAME_ACCOUNTS='1',CREW_SELF_ENROLLMENT='0'):
+            caps=call('', 'capabilities'); self.assertTrue(caps['usernameAccounts']); self.assertFalse(caps['registrationEnabled'])
+            call('', 'register',503,username='alice',name='Alice',password='Synthetic-Strong-Password!')
+        with patch.dict(os.environ,CREW_USERNAME_ACCOUNTS='1',CREW_SELF_ENROLLMENT='1'):
+            a,b,c=[register(n)['token'] for n in ('alice','bobby','carol')]
+            aid,bid,cid=[pid(x) for x in (a,b,c)]
+            call('', 'register',409,username='alice',name='Other',password='Synthetic-Strong-Password!')
+            call('', 'discover',401,username='alice')
+            self.assertIsNone(call(a,'discover',username='alicia')['person'])
+            self.assertEqual(call(a,'discover',username='bobby')['person']['id'],bid)
+            call(a,'friend_request',username='bobby')
+            self.assertEqual(call(a,'feed')['outgoingRequests'][0]['id'],bid)
+            self.assertEqual(call(b,'feed')['incomingRequests'][0]['id'],aid)
+            call(a,'publish',403,other=bid,kind='radar',body='Trainiere gerade')
+            call(c,'friend_accept',403,other=aid)
+            call(b,'friend_accept',other=aid)
+            post=call(a,'publish',other=bid,kind='week',body='Wochenziel erreicht')['id']
+            self.assertIn(post,[x['id'] for x in call(b,'feed')['posts']])
+            self.assertEqual(call(c,'feed')['posts'],[])
+            call(b,'block',other=aid)
+            self.assertIsNone(call(a,'discover',username='bobby')['person'])
+            self.assertIsNone(call(b,'discover',username='alice')['person'])
+            self.assertFalse(call(b,'feed')['posts'])
+            call(a,'friend_request',username='bobby')
+            self.assertFalse(call(b,'feed')['incomingRequests'])
+            call(c,'friend_request',username='alice')
+            call(a,'friend_decline',other=cid)
+            self.assertFalse(call(c,'feed')['outgoingRequests'])
+            call(c,'friend_request',username='alice')
+            call(a,'block',other=cid)
+            self.assertFalse(call(c,'feed')['outgoingRequests'])
+            call(a,'delete_account')
+            call(a,'feed',401)
+            with server.tx() as db:
+                self.assertIsNone(db.execute('select 1 from username_account where person=?',(aid,)).fetchone())
+                self.assertIsNone(db.execute('select 1 from friend_request where sender=? or recipient=?',(aid,aid)).fetchone())
+
+    def test_username_recovery_and_legacy_login_denied(self):
+        with patch.dict(os.environ,CREW_USERNAME_ACCOUNTS='1',CREW_SELF_ENROLLMENT='1'):
+            a=login('Alice'); aid=pid(a)
+            with server.tx() as db: old_invite=server.grant(db,login=aid)
+            pw='Synthetic-Strong-Password!'
+            claim=call(a,'username_claim',username='alice',password=pw)
+            self.assertEqual(claim['username'],'alice'); recovery=claim['recoveryCode']
+            call('', 'login',401,code=old_invite,name='Alice')
+            with server.tx() as db:
+                with self.assertRaises(server.HTTPException): server.grant(db,login=aid)
+            call('', 'login_username',401,username='alice',password='Wrong-Synthetic-Password!')
+            new=call('', 'login_username',username='alice',password=pw)['token']
+            call(a,'feed',401)
+            self.assertEqual(call(new,'feed')['username'],'alice')
+            recovered=call('', 'recover_username',username='alice',password='New-Synthetic-Password!',recoveryCode=recovery)
+            call(new,'feed',401)
+            call('', 'recover_username',401,username='alice',password='Another-Synthetic-Password!',recoveryCode=recovery)
+            self.assertNotEqual(recovered['recoveryCode'],recovery)
+            self.assertEqual(call(recovered['token'],'feed')['username'],'alice')

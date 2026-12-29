@@ -18,6 +18,16 @@ import org.json.JSONObject
 // Only explicit requests cross this boundary. No access to Room or the training ViewModel.
 internal class CrewFailure(val status: Int) : Exception()
 
+internal val crewAccountOps = setOf("register", "login_username", "recover_username")
+internal fun crewPublicOperation(op: String): Boolean = op == "login" || op == "capabilities" || op in crewAccountOps
+internal fun validCrewUsername(value: String): Boolean = Regex("[a-z][a-z0-9_]{2,23}").matches(value)
+internal fun validCrewPassword(value: String): Boolean = value.length in 14..128
+internal fun crewUsernameAllowed(accounts: Boolean, registration: Boolean, op: String): Boolean = when (op) {
+    "register" -> accounts && registration
+    "login_username", "recover_username", "username_claim", "discover", "friend_request", "friend_accept", "friend_decline", "friend_cancel" -> accounts
+    else -> true
+}
+
 internal const val CREW_MEDIA_UNAVAILABLE = "Fotos für die Online-Testversion noch nicht freigegeben."
 
 // Only a genuine JSON boolean in an authenticated feed grants the capability.
@@ -50,11 +60,15 @@ internal data class CrewState(
     val expires: Long = 0,
     val localSession: Boolean = false,
     val sessionSaved: Boolean = false,
+    val capabilities: JSONObject? = null,
 ) {
+    val usernameAccounts: Boolean get() = (if (connected) page else capabilities)?.opt("usernameAccounts") == true
+    val registrationEnabled: Boolean get() = !connected && usernameAccounts && capabilities?.opt("registrationEnabled") == true
     val mediaEnabled: Boolean get() = crewMediaEnabled(connected, page?.opt("mediaEnabled"))
 
     fun allows(op: String, body: JSONObject): Boolean =
-        crewOperationAllowed(mediaEnabled, op, body.opt("kind"), body.has("image"))
+        crewOperationAllowed(mediaEnabled, op, body.opt("kind"), body.has("image")) &&
+            crewUsernameAllowed(usernameAccounts, registrationEnabled, op)
 }
 
 internal class CrewClient(
@@ -73,7 +87,7 @@ internal class CrewClient(
 
     private suspend fun request(body: JSONObject): JSONObject {
         // Login never sends a stale credential. Check expiry even between the media preflight and send.
-        val token = if (body.optString("op") == "login") null else
+        val token = if (crewPublicOperation(body.optString("op"))) null else
             (session?.takeUnless { it.expired(nowMillis()) }?.token ?: throw CrewFailure(401))
         testTransport?.let { return it(body) }
         return withContext(Dispatchers.IO) {
@@ -106,7 +120,7 @@ internal class CrewClient(
 
     // Called only when the user explicitly enters CREW (or taps retry), never at app startup.
     // A saved bearer does not establish a connection or grant media access until the server verifies it.
-    fun open() {
+    fun open(checkCapabilities: Boolean = false) {
         if (mutable.value.busy) return
         if (clearPending) {
             mutable.value = CrewState(localSession = true,
@@ -125,12 +139,14 @@ internal class CrewClient(
                 }
                 val current = session
                 if (current == null) {
-                    mutable.value = CrewState()
+                    val caps = if (checkCapabilities) runCatching { request(JSONObject().put("op", "capabilities")) }.getOrNull() else null
+                    ensureActive()
+                    mutable.value = CrewState(capabilities = caps)
                     return@launch
                 }
                 if (current.expired(nowMillis())) {
                     val cleared = clearStoredSession()
-                    mutable.value = CrewState(localSession = !cleared, error = if (cleared) "Sitzung abgelaufen. Bitte neuen Zugangscode anfordern."
+                    mutable.value = CrewState(localSession = !cleared, error = if (cleared) "Sitzung abgelaufen. Bitte erneut anmelden."
                         else "Sitzung abgelaufen. Lokaler Zugang konnte nicht vollständig entfernt werden.")
                     return@launch
                 }
@@ -189,10 +205,14 @@ internal class CrewClient(
 
     private suspend fun failed(e: Exception) {
         val status = (e as? CrewFailure)?.status
+        if (status == 401 && session == null && !mutable.value.localSession) {
+            mutable.update { it.copy(error = "Anmeldedaten ungültig.") }
+            return
+        }
         if (status == 401) {
             val cleared = clearStoredSession()
             mutable.value = CrewState(localSession = !cleared, error = if (cleared)
-                "Code ungültig oder Sitzung abgelaufen."
+                "Anmeldung ungültig oder Sitzung abgelaufen."
                 else "Sitzung ungültig. Bitte lokalen Zugang erneut entfernen.")
             return
         }
@@ -200,8 +220,10 @@ internal class CrewClient(
             connected = mutable.value.connected && session != null,
             localSession = session != null,
             sessionSaved = saved,
+            capabilities = mutable.value.capabilities,
             error = when (status) {
                 403 -> "Keine Freigabe oder Inhalt abgelaufen."
+                409 -> "Benutzername nicht verfügbar oder Anfrage bereits vorhanden."
                 413, 422 -> "Eingaben oder Bildgröße prüfen."
                 429 -> "Limit erreicht. Später erneut versuchen."
                 else -> "CREW nicht erreichbar. Dein Training läuft offline weiter."
@@ -213,13 +235,13 @@ internal class CrewClient(
         if (mutable.value.busy) return
         // Reject media locally before serialization or network access, independently of the UI.
         if (!mutable.value.allows(op, body)) {
-            mutable.update { it.copy(error = CREW_MEDIA_UNAVAILABLE, picture = null, expires = 0) }
+            mutable.update { it.copy(error = if (crewRequiresMedia(op, body.opt("kind"), body.has("image"))) CREW_MEDIA_UNAVAILABLE else "Diese CREW-Funktion ist noch nicht freigegeben.", picture = null, expires = 0) }
             return
         }
-        if (op != "login") {
+        if (op != "login" && op !in crewAccountOps) {
             val current = session ?: return
             if (current.expired(nowMillis())) {
-                forgetLocal("Sitzung abgelaufen. Bitte neuen Zugangscode anfordern.")
+                forgetLocal("Sitzung abgelaufen. Bitte erneut anmelden.")
                 return
             }
             if (!mutable.value.connected) return
@@ -253,7 +275,7 @@ internal class CrewClient(
                     if (cleared) ok(result)
                     return@launch
                 }
-                if (op == "login") {
+                if (op == "login" || op in crewAccountOps) {
                     val token = result.getString("token")
                     require(validCrewSessionToken(token) || (vault == null && testTransport != null))
                     val current = CrewStoredSession(token, started + CREW_SESSION_LIFETIME_MILLIS)
@@ -270,12 +292,16 @@ internal class CrewClient(
                     }
                     ensureActive()
                     mutable.update { it.copy(localSession = true, sessionSaved = saved) }
+                    val safeResult = JSONObject().apply {
+                        if (result.has("recoveryCode")) put("recoveryCode", result.getString("recoveryCode"))
+                        if (result.has("username")) put("username", result.getString("username"))
+                    }
+                    ok(safeResult) // never give password or bearer to UI callback
                     val page = request(JSONObject().put("op", "feed"))
                     ensureActive()
                     mutable.value = CrewState(connected = true, page = page, busy = true,
                         localSession = true, sessionSaved = saved,
                         error = if (vault != null && !saved) "Lokaler Zugang konnte nicht sicher gespeichert werden. Anmeldung gilt nur bis zum Schließen der App." else "")
-                    ok(JSONObject()) // never expose the bearer to the UI callback
                     return@launch
                 }
                 if (op == "media") {
@@ -285,6 +311,8 @@ internal class CrewClient(
                     }
                     ensureActive()
                     mutable.update { it.copy(picture = bitmap, expires = result.getLong("expires")) }
+                } else if (op == "discover") {
+                    ok(result)
                 } else if (op == "invite") {
                     mutable.update { it.copy(invitation = result.getString("code")) }
                 } else if (op != "export") {

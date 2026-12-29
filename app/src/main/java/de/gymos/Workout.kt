@@ -9,6 +9,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
@@ -65,6 +66,57 @@ fun Clock(session: WorkoutSession, vm: GymViewModel, training: Boolean, open: ()
     }
 }
 
+internal fun compactWorkoutRows(widthDp: Float, fontScale: Float): Boolean =
+    widthDp < 360f || fontScale > 1.15f
+
+internal fun workoutSetAccessibility(number: Int, row: WorkoutSet): String =
+    "Satz $number, " + (if (row.kg > 0) row.kg.fmt() + " kg" else "Gewicht offen") +
+        ", ${row.reps} Wiederholungen, ${row.kind}" +
+        (row.rir?.let { ", Reserve $it" } ?: "")
+
+@Composable
+internal fun WorkoutSetRow(number: Int, row: WorkoutSet, selected: Boolean, compact: Boolean, edit: () -> Unit) {
+    val modifier = Modifier.fillMaxWidth()
+        .background(if (selected) Raised else MaterialTheme.colorScheme.surface, rounded)
+        .border(1.dp, if (selected) Accent else Color.Transparent, rounded)
+        .clickable(onClickLabel = if (row.confirmed) "Satz korrigieren" else "Satz anpassen", role = Role.Button, onClick = edit)
+        .heightIn(min = 48.dp)
+        .semantics(mergeDescendants = true) {
+            contentDescription = workoutSetAccessibility(number, row)
+            stateDescription = when {
+                row.confirmed -> "Bestätigt"
+                selected -> "Aktueller Satz, offen"
+                else -> "Offen"
+            }
+        }
+        .padding(horizontal = 10.dp, vertical = 6.dp)
+    val load = if (row.kg > 0) row.kg.fmt() else "–"
+    if (compact) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text("Satz $number · ${row.kind}", color = MaterialTheme.colorScheme.onSurface,
+                fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text("$load kg × ${row.reps} Wdh.", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Text(when {
+                row.confirmed -> "✓ Bestätigt"
+                selected -> "Aktueller Satz"
+                else -> "Offen"
+            }, color = if (row.confirmed || selected) Accent else Muted, fontSize = 12.sp)
+        }
+    } else {
+        Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+            listOf(number.toString(), load, row.reps.toString(), row.kind).forEach {
+                Text(it, Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                if (row.confirmed)
+                    Icon(Icons.Default.Check, null, Modifier.background(Lime, androidx.compose.foundation.shape.CircleShape)
+                        .padding(3.dp).size(16.dp), tint = OnLime)
+                else Text("○", color = Muted)
+            }
+        }
+    }
+}
+
 @Composable
 fun Workout(
     stats: Analysis,
@@ -80,6 +132,7 @@ fun Workout(
     var replace by remember { mutableStateOf<WorkoutSessionExercise?>(null) }
     var note by rememberSaveable { mutableStateOf(session.note) }
     var showResult by rememberSaveable { mutableStateOf(!live) }
+    var finishing by rememberSaveable(session.id) { mutableStateOf(false) }
     if (!live)
         TextButton({ go(3) }) {
             Text(
@@ -132,10 +185,6 @@ fun Workout(
                                 }
                             }
                     }
-                    Route("Übung hinzufügen") {
-                        menu = ""
-                        add = true
-                    }
                     Field("Trainingsnotiz", note) {
                         note = it
                         vm.runAction { notes(session.id, note) }
@@ -146,26 +195,10 @@ fun Workout(
                             syncRest(context, db)
                         }
                     }
-                    if (rows.any { it.confirmed }) Primary("Training abschließen") { menu = "Ende" }
-                }
-            "Ende" ->
-                Drawer("Training abschließen?", { menu = "" }) {
-                    Heading(rows.volume().fmt() + " kg", 32)
-                    Hint(
-                        rows.count { it.confirmed }.toString() +
-                            " bestätigte Sätze · Offene Sätze entfallen."
-                    )
-                    Field("Trainingsnotiz", note) {
-                        note = it
-                        vm.runAction { notes(session.id, note) }
+                    if (rows.any { it.confirmed }) Action("Training abschließen") {
+                        menu = ""
+                        finishing = true
                     }
-                    Primary("Einheit speichern") {
-                        vm.runAction(completed) {
-                            notes(session.id, note)
-                            finish()
-                        }
-                    }
-                    Action("Weiter trainieren") { menu = "" }
                 }
         }
         if (session.pause > 0L && (active == null || active.skipped)) Clock(session, vm, true) {}
@@ -262,85 +295,30 @@ fun Workout(
                             }
                         }
                     }
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-                        listOf("Satz", "kg", "Wdh.", "Art", "").forEach {
-                            Text(
-                                it.uppercase(),
-                                Modifier.weight(1f),
-                                fontSize = 11.sp,
-                                color = Muted,
-                            )
-                        }
-                    }
                     val current = sets.indexOfFirst { !it.confirmed }
                     var editing by rememberSaveable { mutableStateOf<String?>(null) }
-                    sets.indices.forEach { index ->
-                        val row = sets[index]
-                        key(row.id) {
-                            val selected = index == current && live
-                            Row(
-                                Modifier.fillMaxWidth()
-                                    .background(
-                                        if (selected) Raised else MaterialTheme.colorScheme.surface,
-                                        rounded,
-                                    )
-                                    .border(
-                                        1.dp,
-                                        if (selected) Accent else Color.Transparent,
-                                        rounded,
-                                    )
-                                    .clickable { editing = row.id }
-                                    .heightIn(min = 48.dp)
-                                    .padding(horizontal = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                listOf(
-                                        (index + 1).toString(),
-                                        if (row.kg > 0) row.kg.fmt() else "–",
-                                        row.reps.toString(),
-                                        row.kind,
-                                    )
-                                    .forEach {
-                                        Text(
-                                            it,
-                                            Modifier.weight(1f),
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                    }
-                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                    if (row.confirmed)
-                                        Icon(
-                                            Icons.Default.Check,
-                                            "Bestätigt",
-                                            Modifier.background(
-                                                    Lime,
-                                                    androidx.compose.foundation.shape.CircleShape,
-                                                )
-                                                .padding(3.dp)
-                                                .size(16.dp),
-                                            tint = OnLime,
-                                        )
-                                    else Text("○", color = Muted)
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val compact = compactWorkoutRows(maxWidth.value, LocalDensity.current.fontScale)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (!compact) Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
+                                listOf("Satz", "kg", "Wdh.", "Art", "").forEach {
+                                    Text(it.uppercase(), Modifier.weight(1f), fontSize = 11.sp, color = Muted)
                                 }
                             }
-                            if (editing == row.id)
-                                Drawer(
-                                    if (row.confirmed) "Satz korrigieren" else "Satz anpassen",
-                                    { editing = null },
-                                ) {
-                                    SetEditor(
-                                        index + 1,
-                                        row,
-                                        move.goal.step,
-                                        vm,
-                                        live,
-                                        data.options.haptic,
-                                        true,
-                                    ) {
-                                        editing = null
-                                    }
+                            sets.forEachIndexed { index, row ->
+                                key(row.id) {
+                                    WorkoutSetRow(index + 1, row, index == current && live, compact) { editing = row.id }
                                 }
+                            }
+                        }
+                    }
+                    sets.firstOrNull { it.id == editing }?.let { row ->
+                        Drawer(
+                            if (row.confirmed) "Satz korrigieren" else "Satz anpassen",
+                            { editing = null },
+                        ) {
+                            SetEditor(sets.indexOf(row) + 1, row, move.goal.step, vm, live,
+                                data.options.haptic, true) { editing = null }
                         }
                     }
                     if (live) {
@@ -429,11 +407,10 @@ fun Workout(
         if (moves.isEmpty()) Primary("+ Übung hinzufügen") { add = true }
         else TextButton({ add = true }) { Text("+ Übung hinzufügen") }
         if (rows.any { it.confirmed }) {
-            var finishing by remember { mutableStateOf(false) }
             if (open.isEmpty()) Primary("Training abschließen") { finishing = true }
             else Action("Training abschließen") { finishing = true }
             if (finishing)
-                Drawer("Einheit abschließen?", { finishing = false }) {
+                Drawer("Training abschließen?", { finishing = false }) {
                     Heading(rows.volume().fmt() + " kg", 32)
                     Hint(
                         rows.count { it.confirmed }.toString() +
@@ -441,7 +418,7 @@ fun Workout(
                     )
                     Field("Trainingsnotiz", note) { note = it }
                     Primary("Einheit speichern") {
-                        vm.runAction(completed) {
+                        vm.runAction({ finishing = false; completed() }) {
                             notes(session.id, note)
                             finish()
                         }

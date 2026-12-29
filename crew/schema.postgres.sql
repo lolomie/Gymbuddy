@@ -16,6 +16,10 @@ CREATE TABLE IF NOT EXISTS outbox(post TEXT REFERENCES post ON DELETE CASCADE,pe
 CREATE TABLE IF NOT EXISTS report(reporter TEXT REFERENCES person ON DELETE CASCADE,subject TEXT REFERENCES person ON DELETE CASCADE,post TEXT,reason TEXT,created BIGINT,PRIMARY KEY(reporter,post));
 CREATE TABLE IF NOT EXISTS operation(actor TEXT REFERENCES person ON DELETE CASCADE,request TEXT,result TEXT,created BIGINT,PRIMARY KEY(actor,request));
 CREATE TABLE IF NOT EXISTS usage(bucket TEXT,key TEXT,total BIGINT NOT NULL,expires BIGINT NOT NULL,PRIMARY KEY(bucket,key));
+CREATE TABLE IF NOT EXISTS username_account(person TEXT PRIMARY KEY REFERENCES person ON DELETE CASCADE, username TEXT NOT NULL UNIQUE, salt TEXT NOT NULL, password_hash TEXT NOT NULL, recovery_hash TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS friend_request(sender TEXT NOT NULL REFERENCES person ON DELETE CASCADE,recipient TEXT NOT NULL REFERENCES person ON DELETE CASCADE,expires BIGINT NOT NULL,PRIMARY KEY(sender,recipient),CHECK(sender<>recipient));
+CREATE INDEX IF NOT EXISTS friend_request_recipient ON friend_request(recipient);
+CREATE INDEX IF NOT EXISTS friend_request_expiry ON friend_request(expires);
 REVOKE ALL ON ALL TABLES IN SCHEMA gymcrew FROM PUBLIC;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA gymcrew FROM PUBLIC;
 
@@ -31,6 +35,7 @@ BEGIN
     PERFORM pg_advisory_xact_lock(5831271065202701);
     DELETE FROM gymcrew.post WHERE expires <= cutoff;
     DELETE FROM gymcrew.invite WHERE expires <= cutoff;
+    DELETE FROM gymcrew.friend_request WHERE expires <= cutoff;
     DELETE FROM gymcrew.session WHERE expires <= cutoff;
     DELETE FROM gymcrew.usage WHERE expires <= cutoff;
     DELETE FROM gymcrew.report WHERE created <= cutoff-2592000;

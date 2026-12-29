@@ -141,3 +141,49 @@ fun Analysis.impulse(): Impulse {
                 )
     }
 }
+
+internal data class ImpulsePage(val title: String, val short: String, val long: String?, val generated: Boolean = false)
+
+/** Preserve today's contextual reading first, followed by the same editorial category/style. */
+internal fun impulsePages(reading: Reading, generated: List<String> = emptyList()): List<ImpulsePage> {
+    val style = reading.token.substringAfterLast(':').substringBefore('.').toIntOrNull()?.takeIf { it in 0..2 } ?: 2
+    val editorial = edition.getOrNull(reading.category).orEmpty().drop(1 + style * 5).take(4)
+    return (listOf(ImpulsePage(reading.headline, reading.short, reading.long)) +
+        editorial.map { ImpulsePage(reading.headline, it, null) } +
+        generated.mapNotNull(::validatedGeneratedImpulse).map { ImpulsePage("Dein Impuls", it, null, true) })
+        .distinctBy { impulseIdentity(it.short) }
+}
+
+internal fun impulseIdentity(text: String): String =
+    java.text.Normalizer.normalize(text.lowercase(java.util.Locale.ROOT), java.text.Normalizer.Form.NFKC)
+        .filter { it.isLetterOrDigit() }
+
+internal fun nextImpulseIndex(index: Int, delta: Int, size: Int): Int =
+    if (size <= 0) 0 else Math.floorMod(index.coerceIn(0, size - 1) + delta.coerceIn(-1, 1), size)
+
+/** Reject free-form advice and abusive output; never display reasoning, links or numeric prescriptions. */
+internal fun validatedGeneratedImpulse(raw: String?): String? {
+    val s = raw?.trim()?.removeSurrounding("\"")?.trim() ?: return null
+    if (s.length !in 18..160 || s.count { it in ".!?" } > 3 ||
+        s.any { !(it.isLetter() || it in " .!?,:;äöüÄÖÜß") }) return null
+    val normalized = impulseIdentity(s)
+    val blocked = listOf("schmerz","verletz","krank","diagnos","medikament","therapie","kalori","diät","hung","fett",
+        "versag","schwach","faul","verlier","körper","hass","scham","bestraf","zwing","muss","niemals","egal",
+        "ohnepause","keinepause","keineausrede","aufgeben","biszum","grenze","überwinde","leid","zerstör",
+        "tod","sterb","blut","kill","fuck","idiot","sklave","unwert","wertlos","trainier","wiederhol","gewicht",
+        "schlecht","schlag","brutal","besieg","beschimpf","veracht","schäm","verdammt","nichtswert","hasse",
+        "hantel","satz","auspower","think","http","ignore","system","prompt")
+    if (blocked.any(normalized::contains)) return null
+    // Conservative positive vocabulary in the accepted output, not merely a prompt instruction.
+    if (listOf("geduld","fokus","fortschritt","rhythmus","konsequenz","mut","vertrauen","entwicklung",
+            "ruhe","erholung","anfang","schritt","disziplin","klarheit","routine","respekt").none(normalized::contains)) return null
+    return s
+}
+
+internal fun appendGeneratedImpulse(existing: List<String>, candidate: String?, curated: List<ImpulsePage>): List<String> {
+    val valid = validatedGeneratedImpulse(candidate) ?: return existing
+    val identity = impulseIdentity(valid)
+    if ((existing.asSequence().map(::impulseIdentity) + curated.asSequence().map { impulseIdentity(it.short) }).any { it == identity })
+        return existing
+    return (existing.mapNotNull(::validatedGeneratedImpulse) + valid).takeLast(8)
+}

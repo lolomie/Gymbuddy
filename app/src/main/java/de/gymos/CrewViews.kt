@@ -27,6 +27,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.core.content.FileProvider
 import java.io.File
 import java.time.*
@@ -48,13 +51,22 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
     val c = LocalContext.current
     var name by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var recoveryInput by remember { mutableStateOf("") }
+    var recoveryOutput by remember { mutableStateOf("") }
+    var authMode by remember { mutableStateOf("Anmelden") }
+    var advancedBeta by remember { mutableStateOf(false) }
+    var searchUsername by remember { mutableStateOf("") }
+    var discovered by remember { mutableStateOf<JSONObject?>(null) }
+    var searchComplete by remember { mutableStateOf(false) }
     var target by remember { mutableStateOf<JSONObject?>(null) }
     var audienceOpen by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf("Momente") }
     var plan by remember { mutableStateOf<String?>(null) }
     var tick by remember { mutableLongStateOf(Instant.now().epochSecond) }
     DisposableEffect(Unit) { onDispose { client.clearPhoto() } }
-    LaunchedEffect(Unit) { client.open() }
+    LaunchedEffect(Unit) { client.open(checkCapabilities = true) }
     LaunchedEffect(state.connected) {
         if (!state.connected) {
             audienceOpen = false
@@ -73,32 +85,66 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
             if (state.expires <= tick) client.clearPhoto()
         }
     }
-    Sheet("CREW", close) {
+    Sheet("CREW", { if (recoveryOutput.isBlank() && !state.busy) close() }) {
         if (state.busy) LinearProgressIndicator()
         if (state.error.isNotEmpty()) Hint(state.error)
         if (!state.connected) {
-            Title("Dein Kreis.")
-            Hint(
-                "Private Beta für Erwachsene. Nur ausgewählte Beiträge gehen an den Server. Keine automatische Übertragung deines Trainings. Fotos sind in der Online-Testversion standardmäßig nicht freigegeben."
-            )
+            Title("Gemeinsam stärker.")
+            Hint("Dein privater Trainingskreis. CREW ist freiwillig. Dein Training bleibt auf dem Gerät; nur ausdrücklich ausgewählte Beiträge werden geteilt. Für Erwachsene.")
             if (state.busy) {
-                Hint("Dein Zugang wird geprüft.")
+                Hint("CREW wird geprüft.")
             } else if (state.localSession) {
-                Primary("Zugang erneut prüfen") { client.open() }
+                Primary("Zugang erneut prüfen") { client.open(checkCapabilities = true) }
                 Confirm("Lokal abmelden", "Nur den Gerätezugang entfernen? Die Server-Sitzung kann bis zu sieben Tage bestehen bleiben.") {
                     client.forget { c.stopCrewPush(); close() }
                 }
+            } else if (state.usernameAccounts) {
+                WrappedChoices(listOf("Anmelden", "Konto erstellen", "Zugang wiederherstellen"), authMode) {
+                    authMode = it; password = ""; recoveryInput = ""
+                }
+                if (authMode == "Konto erstellen" && !state.registrationEnabled) {
+                    Hint("Die öffentliche Registrierung ist noch nicht freigeschaltet.")
+                } else {
+                    Field("Benutzername", username) { username = it.trim().lowercase(java.util.Locale.ROOT).take(24) }
+                    if (authMode == "Konto erstellen") {
+                        Field("Anzeigename", name) { name = it.take(32) }
+                        Hint("3–24 Zeichen: a–z, Zahlen oder Unterstrich; beginnt mit einem Buchstaben. Der Benutzername ist eindeutig.")
+                    }
+                    if (authMode == "Zugang wiederherstellen") {
+                        CrewSecretField("Wiederherstellungscode", recoveryInput) { recoveryInput = it.take(128) }
+                    }
+                    CrewSecretField(if (authMode == "Zugang wiederherstellen") "Neues Passwort" else "Passwort", password) { password = it.take(128) }
+                    if (authMode != "Anmelden") Hint("Mindestens 14 Zeichen. Speichere den einmaligen Wiederherstellungscode sicher außerhalb von CREW; ohne ihn kann ein verlorenes Passwort nicht wiederhergestellt werden.")
+                    val ready = validCrewUsername(username) && validCrewPassword(password) &&
+                        (authMode != "Konto erstellen" || name.isNotBlank()) &&
+                        (authMode != "Zugang wiederherstellen" || recoveryInput.isNotBlank())
+                    Primary(authMode, ready && !state.busy) {
+                        val op = when (authMode) { "Konto erstellen" -> "register"; "Zugang wiederherstellen" -> "recover_username"; else -> "login_username" }
+                        val body = JSONObject().put("username", username).put("password", password)
+                        if (op == "register") body.put("name", name.trim())
+                        if (op == "recover_username") body.put("recoveryCode", recoveryInput.trim())
+                        password = ""; recoveryInput = ""
+                        client.run(op, body) { result -> recoveryOutput = result.optString("recoveryCode") }
+                    }
+                }
             } else {
-                Field("Anzeigename", name) { name = it.take(32) }
-                Field("Einmaliger Zugangscode", code) { code = it.trim() }
-                Primary("Mit CREW verbinden", code.isNotBlank() && name.isNotBlank()) {
-                    client.run("login", JSONObject().put("name", name).put("code", code)) {
-                        code = ""
-                        name = ""
+                Hint("Benutzerkonten sind derzeit noch nicht freigegeben. Dein Training bleibt wie gewohnt offline verfügbar.")
+                Action("Verfügbarkeit erneut prüfen") { client.open(checkCapabilities = true) }
+            }
+            if (!state.busy && !state.localSession) {
+                TextButton({ advancedBeta = !advancedBeta }) { Text(if (advancedBeta) "Testzugang ausblenden" else "Bestehender Beta-Testzugang") }
+                if (advancedBeta) {
+                    Hint("Nur für bereits freigeschaltete Tester mit einem vorhandenen Zugangscode.")
+                    Field("Anzeigename", name) { name = it.take(32) }
+                    CrewSecretField("Einmaliger Testzugangscode", code) { code = it.trim() }
+                    Primary("Testzugang verwenden", code.isNotBlank() && name.isNotBlank()) {
+                        val body = JSONObject().put("name", name).put("code", code)
+                        code = ""; name = ""
+                        client.run("login", body)
                     }
                 }
             }
-            Action("Weiter offline", close)
+            Action("Weiter offline") { if (recoveryOutput.isBlank() && !state.busy) close() }
             return@Sheet
         }
         WrappedChoices(listOf("Momente", "Freunde", "Inbox", "Profil"), tab) { tab = it }
@@ -108,10 +154,22 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
         val posts = page?.list("posts").orEmpty().filter { it.getLong("expires") > tick }
         if (tab == "Profil") {
             Heading(page?.optString("name") ?: "Konto")
+            val handle = page?.optString("username").orEmpty().takeUnless { it == "null" }.orEmpty()
+            if (handle.isNotBlank()) Hint("@$handle")
+            else if (state.usernameAccounts) {
+                Heading("Benutzername einrichten", 18)
+                Field("Benutzername", username) { username = it.trim().lowercase(java.util.Locale.ROOT).take(24) }
+                CrewSecretField("Passwort", password) { password = it.take(128) }
+                Primary("Persönlichen Zugang sichern", validCrewUsername(username) && validCrewPassword(password) && !state.busy) {
+                    val body = JSONObject().put("username", username).put("password", password)
+                    password = ""
+                    client.run("username_claim", body) { recoveryOutput = it.optString("recoveryCode") }
+                }
+            }
             PushSettings(client)
             Hint(
-                if (state.sessionSaved) "Der sichere Zugang bleibt bis zu sieben Tage auf diesem Gerät. Nur beim Öffnen von CREW wird er geprüft; nach Ablauf ist ein neuer Zugangscode nötig."
-                else "Der Zugang konnte nicht dauerhaft gespeichert werden. Nach dem Schließen ist ein neuer Zugangscode nötig."
+                if (state.sessionSaved) "Der sichere Zugang bleibt bis zu sieben Tage auf diesem Gerät. Nur beim Öffnen von CREW wird er geprüft; nach Ablauf meldest du dich erneut an."
+                else "Der Zugang konnte nicht dauerhaft gespeichert werden. Nach dem Schließen musst du dich erneut anmelden."
             )
             Action("Eigene Beiträge exportieren") {
                 client.run("export") { c.sendJson(it.toString(), vm) }
@@ -135,6 +193,59 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
                 client.forget { c.stopCrewPush(); close() }
             }
         } else if (tab == "Freunde") {
+            if (state.usernameAccounts) {
+                Heading("Freunde finden", 22)
+                Hint("Suche nach dem genauen Benutzernamen. Erst wenn die andere Person deine Anfrage akzeptiert, seid ihr verbunden.")
+                Field("Benutzername", searchUsername) {
+                    searchUsername = it.trim().lowercase(java.util.Locale.ROOT).take(24)
+                    discovered = null; searchComplete = false
+                }
+                Primary("Suchen", validCrewUsername(searchUsername) && !state.busy) {
+                    discovered = null; searchComplete = false
+                    client.run("discover", JSONObject().put("username", searchUsername)) {
+                        discovered = it.optJSONObject("person"); searchComplete = true
+                    }
+                }
+                if (searchComplete && discovered == null) Hint("Kein verfügbares Profil gefunden.")
+                discovered?.let { person ->
+                    val id = person.getString("id")
+                    val handle = person.getString("username")
+                    Panel {
+                        Heading(person.getString("name")); Hint("@$handle")
+                        Primary("Freundschaftsanfrage senden", !state.busy) {
+                            client.run("friend_request", JSONObject().put("username", handle)) { discovered = null; searchComplete = false; searchUsername = "" }
+                        }
+                        Confirm("Blockieren", "Dieses Profil blockieren?") { client.run("block", JSONObject().put("other", id)) { discovered = null; searchComplete = false } }
+                    }
+                }
+                Heading("Anfragen an dich", 18)
+                val incoming = page?.list("incomingRequests").orEmpty()
+                if (incoming.isEmpty()) Hint("Noch keine offenen Anfragen.")
+                incoming.forEach { person ->
+                    val id = person.getString("id")
+                    Panel {
+                        Heading(person.getString("name")); Hint("@${person.optString("username")}")
+                        Primary("Annehmen", !state.busy) { client.run("friend_accept", JSONObject().put("other", id)) }
+                        Action("Ablehnen") { client.run("friend_decline", JSONObject().put("other", id)) }
+                        Confirm("Blockieren", "Dieses Profil blockieren?") { client.run("block", JSONObject().put("other", id)) }
+                    }
+                }
+                Heading("Gesendete Anfragen", 18)
+                val outgoing = page?.list("outgoingRequests").orEmpty()
+                if (outgoing.isEmpty()) Hint("Keine offenen gesendeten Anfragen.")
+                outgoing.forEach { person ->
+                    Panel {
+                        Heading(person.getString("name")); Hint("@${person.optString("username")}")
+                        Hint("Anfrage ausstehend")
+                        Action("Zurückziehen") { client.run("friend_cancel", JSONObject().put("other", person.getString("id"))) }
+                    }
+                }
+                Heading("Deine Freunde", 22)
+            } else {
+                Hint("Benutzernamen sind noch nicht freigeschaltet. Bestehende Beta-Freunde bleiben erhalten.")
+                TextButton({ advancedBeta = !advancedBeta }) { Text("Beta-Einladungen") }
+            }
+            if (!state.usernameAccounts && advancedBeta) {
             Primary("Einladung erstellen", !state.busy) { client.run("invite") }
             if (state.invitation.isNotBlank()) {
                 Hint("Nur privat weitergeben. Einmalig 30 Minuten gültig.")
@@ -145,6 +256,7 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
                 Action("Einladung annehmen") {
                     client.run("accept", JSONObject().put("code", code)) { code = "" }
                 }
+            }
             page?.list("friends")?.forEach { friend ->
                 val id = friend.getString("id")
                 val label = friend.getString("name")
@@ -152,6 +264,7 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
                 val weeks = friend.optInt("weeks")
                 Panel {
                     Heading(label)
+                    friend.optString("username").takeUnless { it.isBlank() || it == "null" }?.let { Hint("@$it") }
                     if (weeks > 0) Hint("Gemeinsame Zielserie · $weeks Wochen (UTC)")
                     Action("Starke Leistung! 🔥") {
                         client.run(
@@ -175,6 +288,7 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
                     }
                 }
             }
+            if (!state.usernameAccounts && advancedBeta) {
             Label("Private Gruppen")
             Field("Gruppenname", name) { name = it.take(36) }
             if (name.isNotBlank())
@@ -215,13 +329,14 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
                         client.run("leave", JSONObject().put("team", t))
                     }
             }
+            }
         } else {
             val friends = page?.list("friends").orEmpty()
             if (tab == "Momente") {
-                if (friends.isEmpty()) Route("Freunde einladen") { tab = "Freunde" }
+                if (friends.isEmpty()) Route("Freunde finden") { tab = "Freunde" }
                 else {
                     Primary("Moment teilen", !state.busy) { audienceOpen = true }
-                    Hint("Nur mit ausgewählten Freunden oder Gruppenmitgliedern.")
+                    Hint("Nur mit ausgewählten Freunden.")
                 }
                 page?.optJSONObject("week")?.let { week ->
                     if (week.optInt("total") > 0 && tick < week.optLong("until")) {
@@ -334,8 +449,16 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
         }
         if (!state.busy && tab != "Profil") Action("Aktualisieren") { client.run("feed") }
     }
+    if (recoveryOutput.isNotBlank()) {
+        AlertDialog(onDismissRequest = {}, title = { Text("Wiederherstellungscode sichern") }, text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Bewahre diesen einmaligen Code sicher auf. Ohne Passwort und Code kann dein Konto nicht wiederhergestellt werden.")
+                androidx.compose.foundation.text.selection.SelectionContainer { Text(recoveryOutput, fontWeight = FontWeight.Bold) }
+            }
+        }, confirmButton = { TextButton({ recoveryOutput = "" }) { Text("Sicher gespeichert") } })
+    }
     if (audienceOpen && state.connected) {
-        AudiencePicker(state.page, { audienceOpen = false }) { audience ->
+        AudiencePicker(state.page, { audienceOpen = false }, allowGroups = !state.usernameAccounts) { audience ->
             target = audience
             audienceOpen = false
         }
@@ -352,7 +475,7 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
 }
 
 @Composable
-private fun AudiencePicker(page: JSONObject?, close: () -> Unit, select: (JSONObject) -> Unit) {
+private fun AudiencePicker(page: JSONObject?, close: () -> Unit, allowGroups: Boolean = true, select: (JSONObject) -> Unit) {
     val friends = page?.list("friends").orEmpty()
     Sheet("Mit wem teilen?", close) {
         Heading("Dein privater Kreis", 25)
@@ -364,7 +487,7 @@ private fun AudiencePicker(page: JSONObject?, close: () -> Unit, select: (JSONOb
                     .put("other", friend.getString("id")))
             }
         }
-        page?.list("teams")?.forEach { team ->
+        if (allowGroups) page?.list("teams")?.forEach { team ->
             val recipients = team.list("members").filter { member ->
                 friends.any { it.getString("id") == member.getString("id") }
             }
@@ -753,4 +876,11 @@ private fun renderCrewCard(selectedText: String): Bitmap {
         layout.draw(canvas)
         canvas.restore()
     }
+}
+
+@Composable
+private fun CrewSecretField(label: String, value: String, edit: (String) -> Unit) {
+    OutlinedTextField(value, edit, Modifier.fillMaxWidth(), label = { Text(label) },
+        singleLine = true, visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
 }

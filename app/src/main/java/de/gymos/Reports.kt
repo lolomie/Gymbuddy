@@ -9,6 +9,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
 import java.time.*
@@ -47,7 +52,7 @@ fun Chart(title: String, unit: String, points: List<Point>, compact: Boolean = f
             color = Accent,
             fontWeight = androidx.compose.ui.text.font.FontWeight.Black,
         )
-        if (!compact || tapped) Hint(point.label)
+        Hint(point.label)
         val accent = Accent
         val muted = Muted
         val scroll = rememberLazyListState()
@@ -55,7 +60,10 @@ fun Chart(title: String, unit: String, points: List<Point>, compact: Boolean = f
         LazyRow(Modifier.fillMaxWidth(), state = scroll) {
             itemsIndexed(points) { i, p ->
                 Column(
-                    Modifier.width(88.dp).clickable {
+                    Modifier.width(88.dp).semantics(mergeDescendants = true) {
+                        contentDescription = "${p.label}, ${p.y.fmt()} $unit. ${p.info}"
+                        selected = index == i
+                    }.clickable(role = Role.Button, onClickLabel = "Messwert anzeigen") {
                         index = i
                         tapped = true
                     },
@@ -93,8 +101,7 @@ fun Chart(title: String, unit: String, points: List<Point>, compact: Boolean = f
                 }
             }
         }
-        if (compact && !tapped) return@Panel
-        Hint(point.info)
+        if (!compact || tapped) Hint(point.info)
         var table by remember { mutableStateOf(false) }
         TextButton({ table = !table }) {
             Text(if (table) "Tabelle schließen" else "Werte als Tabelle")
@@ -134,6 +141,7 @@ fun Progress(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit) {
         d.phase?.focus?.takeIf { focus -> stats.efforts.any { it.exercise == focus } }
             ?: stats.efforts.lastOrNull()?.exercise
     val weight = d.phase?.mode == LOSE && d.profile?.showWeight == true && d.weights.isNotEmpty()
+    if (stats.history.isNotEmpty()) WeeklyReportSummary(stats)
     if (id == null && !weight) {
         Heading("Hier beginnt dein Trend.", 25)
         Hint(
@@ -142,7 +150,7 @@ fun Progress(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit) {
         Primary(if (d.live == null) "Training starten" else "Training fortsetzen") { go(1) }
     } else {
         Hint(if (weight) "Gewichtstrend" else "Kraftentwicklung")
-        Choices(listOf("7 T", "30 T", "90 T", "365 T", "Alle"), period) { period = it }
+        WrappedChoices(listOf("7 T", "30 T", "90 T", "365 T", "Alle"), period) { period = it }
         val from = stats.today.minusDays((period.substringBefore(" ").toLongOrNull() ?: 100000) - 1)
         if (weight)
             Chart(
@@ -165,18 +173,7 @@ fun Progress(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit) {
                     },
                 compact = true,
             )
-        val week = stats.efforts.filter { it.day.monday() == stats.week }
-        if (week.isNotEmpty())
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Panel(Modifier.weight(1f)) {
-                    Heading(stats.volume(stats.week).tonnes())
-                    Hint("Diese Woche")
-                }
-                Panel(Modifier.weight(1f)) {
-                    Heading(week.sumOf { it.work.size }.toString())
-                    Hint("Arbeitssätze")
-                }
-            }
+
     }
     Column {
         if (id != null)
@@ -280,7 +277,7 @@ fun Analytics(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit) {
     Heading("Leistungsanalyse", 26)
     val periods = listOf("7 Tage", "30 Tage", "90 Tage", "365 Tage", "Gesamt")
     var period by remember { mutableStateOf(periods[1]) }
-    Choices(periods, period) { period = it }
+    WrappedChoices(periods, period) { period = it }
     val from = stats.today.minusDays((period.substringBefore(" ").toLongOrNull() ?: 100000) - 1)
     val data = stats.data
     var choice by remember { mutableStateOf(data.phase?.focus ?: ids.first()) }
@@ -300,7 +297,7 @@ fun Analytics(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit) {
         }
     val views = listOf("Last", "1RM", "Volumen", "Wdh.", "Rekorde")
     var view by remember { mutableStateOf(views.first()) }
-    Choices(views, view) { view = it }
+    WrappedChoices(views, view) { view = it }
     if (view == "Last") Chart("Maximalgewicht", "kg", points { it.max })
     if (view == "1RM") Chart("1RM · Schätzung bis 12 Wdh.", "kg", points { it.e1 })
     if (view == "Volumen") Chart("Übungsvolumen", "kg", points { it.volume })
@@ -336,7 +333,7 @@ fun Analytics(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit) {
     Heading("Alle Übungen", 26)
     val metrics = listOf("Volumen", "Häufigkeit", "Dauer", "Muskelgruppen")
     var metric by remember { mutableStateOf(metrics.first()) }
-    Choices(metrics, metric) { metric = it }
+    WrappedChoices(metrics, metric) { metric = it }
     val sessions =
         stats.history
             .filter { it.start.date(stats.zone) >= from }
@@ -387,6 +384,7 @@ fun Analytics(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit) {
 fun History(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit, open: (String) -> Unit) {
     val data = stats.data
     var filter by remember { mutableStateOf("") }
+    var filtersOpen by remember { mutableStateOf(false) }
     var calendar by remember { mutableStateOf(false) }
     var month by remember { mutableStateOf(YearMonth.from(stats.today)) }
     var date by remember { mutableStateOf<LocalDate?>(null) }
@@ -395,7 +393,6 @@ fun History(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit, open: (String)
             filter.isEmpty() || data.movesOf(s.id).any { it.exercise == filter && !it.skipped }
         }
 
-    if (data.history.isNotEmpty()) ReportLink(stats, vm)
     if (data.history.isEmpty()) {
         WeekStrip(stats)
         Heading("Hier beginnt dein Verlauf.")
@@ -410,16 +407,22 @@ fun History(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit, open: (String)
         Action("Plan auswählen") { go(1) }
         return
     }
-    Choices(listOf("Liste", "Kalender"), if (calendar) "Kalender" else "Liste") {
+    WeeklyReportSummary(stats)
+    ReportLink(stats, vm)
+    WrappedChoices(listOf("Liste", "Kalender"), if (calendar) "Kalender" else "Liste") {
         calendar = it == "Kalender"
         date = null
     }
-    ExerciseChoice(
-        data,
-        listOf("") + stats.efforts.map { it.exercise }.distinct(),
-        filter.takeIf { it.isNotEmpty() },
-    ) {
-        filter = it
+    Panel {
+        Route(if (filtersOpen) "Filter schließen" else "Übung filtern", filter.takeIf { it.isNotBlank() }?.let { data.exercise(it).label } ?: "Alle Übungen") {
+            filtersOpen = !filtersOpen
+        }
+        if (filtersOpen) {
+            ExerciseChoice(data, listOf("") + stats.efforts.map { it.exercise }.distinct(), filter.takeIf { it.isNotEmpty() }) {
+                filter = it
+            }
+            if (filter.isNotEmpty()) Action("Übungsfilter entfernen") { filter = "" }
+        }
     }
     if (calendar)
         Panel {
@@ -442,6 +445,7 @@ fun History(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit, open: (String)
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Weiter")
                 }
             }
+            Hint("Kalender · bei Bedarf horizontal wischen. Markierte Tage enthalten Trainings.")
             Column(Modifier.horizontalScroll(rememberScrollState()).width(336.dp)) {
                 Row {
                     weekdays.forEach { Text(it, Modifier.weight(1f), textAlign = TextAlign.Center) }
@@ -460,7 +464,12 @@ fun History(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit, open: (String)
                                         else MaterialTheme.colorScheme.surface,
                                         rounded,
                                     )
-                                    .clickable(enabled = YearMonth.from(day) == month) {
+                                    .semantics {
+                                        contentDescription = day.format(DateTimeFormatter.ofPattern("EEEE, d. MMMM yyyy", Locale.GERMAN)) +
+                                            if (done) ", Training vorhanden" else ", kein Training"
+                                        selected = date == day
+                                    }
+                                    .clickable(enabled = YearMonth.from(day) == month, role = Role.Button, onClickLabel = "Tag auswählen") {
                                         date = if (date == day) null else day
                                     },
                                 contentAlignment = Alignment.Center,
@@ -491,20 +500,40 @@ fun History(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit, open: (String)
         }
     }
     var count by remember(date, month, filter, calendar) { mutableIntStateOf(20) }
-    shown.take(count).forEach { session ->
-        Panel(Modifier.clickable { open(session.id) }) {
-            Hint(
-                session.start.date(stats.zone).short() +
-                    "  ·  " +
-                    (session.end!! - session.start).elapsed() +
-                    " min"
-            )
-            Heading(session.name)
+    shown.take(count).groupBy { it.start.date(stats.zone) }.forEach { (day, rows) ->
+        Heading(day.format(DateTimeFormatter.ofPattern("EEEE, d. MMMM yyyy", Locale.GERMAN)), 18)
+        rows.forEach { session ->
             val work = stats.efforts.filter { it.session == session }
-            Hint(
-                "${work.sumOf { it.work.size }} Arbeitssätze  ·  ${work.sumOf { it.volume }.fmt()} kg"
-            )
+            val sets = work.sumOf { it.work.size }
+            val volume = work.sumOf { it.volume }
+            val duration = (session.end!! - session.start).elapsed()
+            Panel(Modifier.clickable(role = Role.Button, onClickLabel = "Trainingsdetails öffnen") { open(session.id) }) {
+                Text(session.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                if (volume > 0) {
+                    Text(volume.fmt() + " kg", fontSize = 30.sp, lineHeight = 34.sp, color = Accent, fontWeight = FontWeight.Black)
+                    Hint("Trainingsvolumen")
+                } else Hint("Abgeschlossen · keine bestätigten Arbeitssätze")
+                Text("$sets Arbeitssätze · $duration min", style = MaterialTheme.typography.bodyMedium, color = Muted)
+                Text("Details ansehen", color = Accent, fontWeight = FontWeight.Bold)
+            }
         }
     }
     if (count < shown.size) Action("Weitere Trainings laden") { count += 20 }
+}
+
+/** A compact, unfiltered weekly snapshot; all calculations use the existing Analysis rules. */
+@Composable
+private fun WeeklyReportSummary(stats: Analysis) {
+    val completed = stats.weekCount(stats.week)
+    val volume = stats.volume(stats.week)
+    val sets = stats.efforts.filter { it.day.monday() == stats.week }.sumOf { it.work.size }
+    Panel {
+        Label("DIESE WOCHE")
+        Hint(stats.week.short() + " – " + stats.week.plusDays(6).short())
+        Text(volume.fmt() + " kg", fontSize = 32.sp, lineHeight = 37.sp, color = Accent, fontWeight = FontWeight.Black)
+        Hint("Bestätigtes Trainingsvolumen")
+        HorizontalDivider(color = Line)
+        Text("$completed abgeschlossene Trainings", fontWeight = FontWeight.Bold)
+        Hint("$sets Arbeitssätze")
+    }
 }

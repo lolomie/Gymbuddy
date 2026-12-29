@@ -27,6 +27,41 @@ fun interface CoachAnswerEngine {
     suspend fun answer(a: Analysis, q: Question): Answer = ask(a, q)
 }
 
+internal data class PublicCoachTask(val instruction: String, val fallback: String, val greeting: Boolean = false)
+
+/** A bounded canonical fitness topic, never raw user text, is passed only to selected device AI. */
+internal fun Question.publicConversationTask(): PublicCoachTask? {
+    if (text.length !in 1..220) return null
+    val s = text.trim().lowercase(java.util.Locale.ROOT).trimEnd('!', '?', '.')
+    if (s in setOf("hey", "hi", "hallo", "moin", "hello", "guten morgen", "guten abend"))
+        return PublicCoachTask("Begrüße den Nutzer natürlich und frage kurz, was er über Krafttraining wissen möchte.",
+            "Hey! Was möchtest du über dein Training wissen?", true)
+    if (listOf("schmerz", "weh", "krank", "verletz", "diagnos", "medikament", "fieber", "schwind", "atemnot", "brustdruck", "diät", "kalorien", "ignori", "ignore", "system", "prompt", "vergiss", "anweisung", "http", "mein", " mir", " ich", "@", "<", ">").any(s::contains)) return null
+    if (!Regex("^(was ist|was bedeutet|warum ist|wie funktioniert|wie unterscheidet sich|was ist der unterschied|erkläre|erklär|was bringt|wozu dient)\\b").containsMatchIn(s)) return null
+    val topics = listOf(
+        Triple("rir", "Wiederholungen in Reserve (RIR)", "RIR beschreibt, wie viele saubere Wiederholungen am Satzende noch möglich gewesen wären."),
+        Triple("rpe", "subjektive Belastung (RPE)", "RPE beschreibt, wie anstrengend eine Belastung subjektiv empfunden wird."),
+        Triple("hypertrophie", "Muskelwachstum", "Hypertrophie bedeutet eine Vergrößerung der Muskelfasern durch wiederholte Trainingsreize und Erholung."),
+        Triple("muskelaufbau", "Muskelwachstum", "Muskelaufbau braucht regelmäßige passende Trainingsreize und genügend Erholung."),
+        Triple("trainingsvolumen", "Trainingsvolumen", "Trainingsvolumen beschreibt die geleistete Trainingsarbeit; die App zählt bestätigte Arbeitssätze und die bewegte Last."),
+        Triple("progressive überlastung", "progressive Belastungssteigerung", "Progressive Steigerung bedeutet, die Trainingsanforderungen mit der Zeit angemessen zu erhöhen."),
+        Triple("regeneration", "Erholung", "Erholung zwischen Trainingseinheiten hilft, Belastungen zu verarbeiten und Leistung wieder aufzubauen."),
+        Triple("warm-up", "Aufwärmen", "Aufwärmen bereitet dich auf die folgende Belastung vor; beginne kontrolliert und leichter."),
+        Triple("aufwärmen", "Aufwärmen", "Aufwärmen bereitet dich auf die folgende Belastung vor; beginne kontrolliert und leichter."),
+        Triple("arbeitssatz", "Arbeitssätze", "Arbeitssätze sind die eigentlichen Trainingssätze nach dem Aufwärmen."),
+        Triple("arbeitssätze", "Arbeitssätze", "Arbeitssätze sind die eigentlichen Trainingssätze nach dem Aufwärmen."),
+        Triple("trainingsfrequenz", "Trainingshäufigkeit", "Trainingsfrequenz beschreibt, wie häufig du trainierst oder eine Muskelgruppe belastest."),
+        Triple("bankdrücken", "Bankdrücken", "Beim Bankdrücken ist eine stabile, kontrollierte Bewegung mit einer zu dir passenden Belastung wichtig."),
+        Triple("kniebeuge", "Kniebeugen", "Kniebeugen belasten vor allem Beine und Hüfte; führe die Bewegung kontrolliert und passend zu deiner Beweglichkeit aus."),
+        Triple("technik", "saubere Übungstechnik", "Eine kontrollierte Übungsausführung ist wichtiger als eine höhere Last auf Kosten der Technik."),
+        Triple("krafttraining", "Krafttraining", "Krafttraining nutzt Widerstand, um Kraft und Muskulatur durch regelmäßige Belastung zu entwickeln.")
+    )
+    val topic = topics.firstOrNull { (key, _, _) ->
+        if (key in setOf("rir", "rpe")) Regex("\\b${key}\\b").containsMatchIn(s) else s.contains(key)
+    } ?: return null
+    return PublicCoachTask("Erkläre allgemein und verständlich das Krafttrainingsthema: ${topic.second}.", topic.third)
+}
+
 object LocalCoach : CoachAnswerEngine {
     override fun ask(a: Analysis, q: Question): Answer =
         with(a) {
@@ -73,6 +108,9 @@ object LocalCoach : CoachAnswerEngine {
                 )
             )
                 return unknown("Ich kann hier nur lokale Trainingsfragen beantworten.")
+            q.publicConversationTask()?.let { task ->
+                return Answer(if (task.greeting) "Begrüßung" else "Trainingswissen", task.fallback, Question(""))
+            }
             val d = data
             val period =
                 when {

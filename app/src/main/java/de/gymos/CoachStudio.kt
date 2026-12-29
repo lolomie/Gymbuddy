@@ -1,6 +1,15 @@
 package de.gymos
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.text.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -110,6 +119,32 @@ fun Memory(a: Analysis, vm: GymViewModel, close: () -> Unit) {
 private data class CoachQuestionRun(val question: Question, val choice: CoachChoice, val serial: Long)
 
 @Composable
+private fun CoachQuestionFrame(close: () -> Unit, body: @Composable ColumnScope.() -> Unit, composer: @Composable ColumnScope.() -> Unit) {
+    Dialog(close, DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                Column(Modifier.fillMaxHeight().safeDrawingPadding().imePadding().widthIn(max = 660.dp).fillMaxWidth().padding(horizontal = 16.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(close, modifier = Modifier.heightIn(min = 48.dp)) { Text("Zurück") }
+                        Text("Coach", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    }
+                    BoxWithConstraints(Modifier.weight(1f)) {
+                        if (maxHeight < 280.dp) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            body(); composer()
+                        } else Column(Modifier.fillMaxSize()) {
+                            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = body)
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp), content = composer)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
     var run by remember { mutableStateOf<CoachQuestionRun?>(null) }
@@ -120,12 +155,14 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
     val focus = LocalFocusManager.current
     val selected by vm.coachChoice.collectAsState()
     var interpreting by remember { mutableStateOf(false) }
+    var attemptedDevice by remember { mutableStateOf(false) }
     var cancelExplanation by remember { mutableStateOf(false) }
     val submittedRun = run
     val selectedAtComposition = selected
     val answer by
         produceState<Answer?>(null, submittedRun, selectedAtComposition, cancelExplanation) {
             interpreting = false
+            attemptedDevice = false
             value = null
             val request = submittedRun ?: return@produceState
             val verified = withContext(Dispatchers.Default) { LocalCoach.ask(a, request.question) }
@@ -135,9 +172,13 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
             if (cancelExplanation || run?.serial != request.serial || request.choice != selectedAtComposition ||
                 request.choice != vm.coachChoice.value || request.choice.source == CoachSource.OFFLINE)
                 return@produceState
+            if (request.choice.source == CoachSource.DEVICE) {
+                attemptedDevice = verified.deviceCoachPrompt(a.data, request.question) != null
+                if (!attemptedDevice) return@produceState
+            }
             interpreting = true
             try {
-                val explanation = vm.explainCoach(request.choice, verified, a)
+                val explanation = vm.explainCoach(request.choice, verified, a, request.question)
                 if (explanation != null && run?.serial == request.serial && request.choice == vm.coachChoice.value)
                     value = verified.copy(onlineExplanation = explanation)
             } finally { interpreting = false }
@@ -163,15 +204,15 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
         submit(if (follow && last != null) last.copy(text = raw) else Question(raw))
         text = ""
     }
-    Sheet("Frag deinen Coach", close) {
-        Label(when (selected.source) {
-            CoachSource.DEVICE -> "Geräte-KI · lokal"
+    CoachQuestionFrame(close, body = {
+        Text(when (selected.source) {
+            CoachSource.DEVICE -> "Geräte-KI ausgewählt · lokal"
             CoachSource.CLOUD_BETA -> "Cloud-KI · Beta"
             CoachSource.CLOUD_OWNER -> "Cloud-KI · Entwicklertest"
             CoachSource.OFFLINE -> "Offline-Coach"
-        })
+        }, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (query == null) {
-            Title("Was willst du wissen?")
+            Heading("Was möchtest du wissen?", 24)
             val chips =
                 listOf(
                     "Wie lief mein Training?",
@@ -190,38 +231,51 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
                     options.experience == "Einstieg" -> "Was soll ich heute trainieren?"
                     else -> null
                 }
-            (listOfNotNull(suggested) + chips).distinct().take(4).forEach { chip ->
-                Route(chip) { send(chip) }
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                (listOfNotNull(suggested) + chips).distinct().take(3).forEach { chip ->
+                    AssistChip(onClick = { send(chip) }, label = { Text(chip) }, modifier = Modifier.heightIn(min = 48.dp))
+                }
             }
         }
         query?.let { q ->
-            TextButton({
-                text = q.text
-                run = null
-            }) {
-                Text(q.text + "  ✎")
+            Surface(Modifier.align(Alignment.End).widthIn(max = 520.dp), shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                TextButton(onClick = { text = q.text; run = null }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(q.text + " · Bearbeiten", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             answer?.let { ans ->
-                Panel {
-                    Label(ans.kind)
-                    Text(ans.text, fontSize = 17.sp, lineHeight = 25.sp)
-                }
-                ans.onlineExplanation?.takeIf { run?.choice == selected && !cancelExplanation }?.let { explanation ->
-                    Panel {
-                        Label(if (run?.choice?.source == CoachSource.DEVICE) "KI-Einordnung · auf Gerät" else "KI-Einordnung · Cloud")
-                        Text(explanation, fontSize = 17.sp, lineHeight = 25.sp)
+                val conversational = ans.kind in setOf("Begrüßung", "Trainingswissen")
+                val generated = ans.onlineExplanation?.takeIf { run?.choice == selected && !cancelExplanation }
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val sourceText = when {
+                        generated != null && conversational -> "Generierte Antwort · auf deinem Gerät"
+                        ans.painStop -> "Sicherheitshinweis · lokal"
+                        ans.evidence.isNotEmpty() -> "Deine Trainingsdaten · geprüft"
+                        else -> "Offline-Coach"
+                    }
+                    Text(sourceText, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (conversational && generated != null) generated else ans.text, style = MaterialTheme.typography.bodyLarge, lineHeight = 26.sp)
+                    if (!conversational && generated != null) {
+                        Text(if (run?.choice?.source == CoachSource.DEVICE) "KI-Einordnung · lokal" else "KI-Einordnung · Cloud", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(generated, style = MaterialTheme.typography.bodyLarge, lineHeight = 25.sp)
                     }
                 }
+                if (selected.source == CoachSource.DEVICE && run?.choice == selected && attemptedDevice && !interpreting && !cancelExplanation && generated == null)
+                    Hint("Modell antwortet gerade nicht. Offline-Antwort angezeigt.")
                 if (interpreting && !cancelExplanation && run?.choice == selected) {
-                    Hint(if (run?.choice?.source == CoachSource.DEVICE) "Deine Geräte-KI ordnet die Fakten ein …" else "Die Cloud-KI ordnet die Zusammenfassung ein …")
-                    TextButton({ cancelExplanation = true }) { Text("Abbrechen") }
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (run?.choice?.source == CoachSource.DEVICE) "KI antwortet lokal …" else "KI antwortet …", style = MaterialTheme.typography.bodySmall)
+                        }
+                        TextButton({ cancelExplanation = true }) { Text("Abbrechen") }
+                    }
                 }
                 if (run?.choice != selected) Hint("Für die neue Coach-Auswahl stelle die Frage erneut.")
                 ans.options.forEach { e -> Route(e.label) { submit(q.copy(exercise = e.id)) } }
                 if (ans.evidence.isNotEmpty())
-                    Route("Grundlage ansehen", "${ans.evidence.size} Übungsblöcke") {
-                        dialog = "Belege"
-                    }
+                    TextButton({ dialog = "Belege" }) { Text("Grundlage ansehen · ${ans.evidence.size}") }
                 if (ans.destination.isNotBlank())
                     Action(ans.destination) {
                         when (ans.destination) {
@@ -241,15 +295,23 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
                     }
             } ?: LinearProgressIndicator()
         }
+    }, composer = {
         OutlinedTextField(
             text,
             { text = it.take(350) },
             Modifier.fillMaxWidth(),
             label = { Text("Deine Frage") },
+            placeholder = { Text("Frag deinen Coach …") },
+            maxLines = 3,
+            shape = RoundedCornerShape(18.dp),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
             keyboardActions = KeyboardActions(onSend = { send(text) }),
+            trailingIcon = {
+                IconButton(onClick = { send(text) }, enabled = text.isNotBlank(), modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Frage senden")
+                }
+            },
         )
-        Primary("Fragen", text.isNotBlank()) { send(text) }
         if (query != null)
             TextButton({
                 run = null
@@ -261,8 +323,8 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
             }
         Hint(if (selected.source == CoachSource.DEVICE || selected.source == CoachSource.OFFLINE)
             "Dein Fragetext bleibt auf diesem Gerät."
-            else "Dein Fragetext bleibt lokal. In freigegebenen Cloud-Fragen werden nur ausgewählte Fakten übertragen.")
-    }
+            else "Fragetext bleibt lokal. Cloud-KI erhält nur freigegebene Fakten.")
+    })
     when (dialog) {
         "Belege" ->
             Sheet("Grundlage", { dialog = "" }) {

@@ -238,115 +238,58 @@ fun Overview(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit, open: (String
         Title("Heute")
         Hint(stats.today.format(DateTimeFormatter.ofPattern("EEEE, d. MMMM", Locale.GERMAN)))
     }
-    if (empty) {
-        Heading("Dein erster Schritt.", 25)
-        Hint(
-            "Erstelle einen Plan oder starte direkt frei. GYM.OS lernt mit deinen bestätigten Sätzen."
-        )
-    }
     if (rest) {
         Label("Geplanter Ruhetag")
-        Heading("Erholung zählt.", 32)
+        Heading("Erholung zählt.", 24)
         Hint("Dein nächstes Training steht am " + next!!.first.short() + " an.")
-    }
-    if (!rest)
-        Surface(Modifier.fillMaxWidth(), shape = rounded) {
-            Column {
-                if (!rest && live == null) {
-                    Box {
-                        Image(
-                            painterResource(R.drawable.training),
-                            null,
-                            Modifier.fillMaxWidth().height(if (empty) 164.dp else 104.dp),
-                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                        )
-                        Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
-                            MusicButton(data, vm)
+        Hint("Nächste Einheit · " + next!!.second.name)
+        Primary("Woche ansehen") { vm.destination.value = "gymos.calendar" }
+    } else {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (empty) {
+                        Heading("Dein erster Schritt.", 24)
+                        Hint("Erstelle einen Plan oder starte direkt frei.")
+                    } else {
+                        Label(when { live != null -> "Training läuft"; done != null -> "Abgeschlossen"; else -> "Nächste Einheit" })
+                        Heading(live?.name ?: done?.name ?: next?.second?.name ?: "Freies Training", 24)
+                        when {
+                            live != null -> Hint("${data.movesOf(live.id).sumOf{data.setsOf(it.id).count{r->r.confirmed}}} bestätigte Sätze")
+                            done != null -> Hint("Einheit gespeichert")
+                            else -> next?.second?.let { day ->
+                                val items = data.targetsOf(day.id)
+                                Hint("${items.size} Übungen · ca. ${items.sumOf{it.goal.minutes()}} min")
+                            }
                         }
                     }
                 }
-                if (!empty)
-                    Column(Modifier.padding(16.dp)) {
-                        Label(
-                            when {
-                                live != null -> "Training läuft"
-                                done != null -> "Abgeschlossen"
-                                rest -> "Nächster Termin · " + next!!.first.short()
-                                else -> "Nächste Einheit"
-                            }
-                        )
-                        Heading(
-                            live?.name ?: done?.name ?: next?.second?.name ?: "Freies Training",
-                            25,
-                        )
-                        if (live != null)
-                            Hint(
-                                "${data.movesOf(live.id).sumOf{data.setsOf(it.id).count{r->r.confirmed}}} bestätigte Sätze"
-                            )
-                        else if (done != null) Hint("Einheit gespeichert")
-                        else
-                            next?.second?.let { day ->
-                                val items = data.targetsOf(day.id)
-                                Hint(
-                                    "${items.size} Übungen  /  ca. ${items.sumOf{it.goal.minutes()}} min"
-                                )
-                            }
-                    }
+                if (live == null) { Spacer(Modifier.width(8.dp)); MusicButton(data, vm) }
             }
+            Primary(when { live != null -> "Training fortsetzen"; done != null -> "Ergebnis ansehen"; empty -> "Trainingsplan wählen"; else -> "Training starten" }) {
+                when { live != null || empty -> go(1); done != null -> open(done.id); else -> vm.runAction({ go(1) }) { start(next?.second) } }
+            }
+            if (empty) TextButton({ vm.runAction({ go(1) }) { start() } }, Modifier.fillMaxWidth()) { Text("Freies Training starten") }
         }
-    if (!rest)
-        Primary(
-            when {
-                live != null -> "Training fortsetzen"
-                done != null -> "Ergebnis ansehen"
-                rest -> "Training ansehen"
-                empty -> "Trainingsplan wählen"
-                else -> "Training starten"
-            }
-        ) {
-            when {
-                live != null || rest || empty -> go(1)
-                done != null -> open(done.id)
-                else -> vm.runAction({ go(1) }) { start(next?.second) }
-            }
-        }
+    }
     if (!empty) {
         Panel(Modifier.clickable { vm.destination.value = "gymos.calendar" }) { WeekStrip(stats) }
     }
     val showConcreteCoach = reading.category in listOf(1, 8, 16) && stats.plannedTip() != null
-    if (showConcreteCoach || data.options.quotes) {
-        Surface(
-            Modifier.fillMaxWidth().clickable {
-                if (data.options.quotes) showImpulse = true else go(2)
-            },
-            shape = rounded,
-            color = Raised,
-        ) {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                Label("✦  Dein Coach")
-                Heading(note.title, 18)
-                Text(note.brief, fontSize = 16.sp, lineHeight = 22.sp)
-                if (showConcreteCoach && data.options.quotes && note.brief != reading.short)
-                    Hint(reading.short)
-            }
+    if (showConcreteCoach) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton({ go(2) }) { Text("Deine Empfehlung ›") }
+            Text(note.brief, style = MaterialTheme.typography.bodyMedium)
         }
-        if (showImpulse)
-            Sheet("Persönlicher Impuls", { showImpulse = false }) {
-                Title(note.title)
-                if (showConcreteCoach) Text(note.brief, fontSize = 18.sp)
-                Text(reading.long, fontSize = 18.sp, lineHeight = 28.sp)
-            }
     }
-    if (empty) {
-        TextButton({ vm.runAction({ go(1) }) { start() } }, Modifier.fillMaxWidth()) {
-            Text("Freies Training starten")
+    if (data.options.quotes) {
+        ImpulseCarousel(reading, data.options)
+        TextButton({ showImpulse = true }) { Text("Persönlichen Impuls öffnen  ›") }
+        if (showImpulse) Sheet("Persönlicher Impuls", { showImpulse = false }) {
+            ImpulseCarousel(reading, data.options, detailed = true)
         }
-        return
     }
-    if (rest)
-        Route("Woche ansehen", "Nächste Einheit · " + next!!.second.name) {
-            vm.destination.value = "gymos.calendar"
-        }
+    if (empty) return
     if (!rest && data.profile?.showWeight == true)
         Route(
             "Gewicht" +
@@ -483,27 +426,11 @@ fun Coach(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit) {
                     Label("Deine Vision")
                     Heading(data.options.vision, 26)
                 }
-                Title(note.title)
-                Text(note.brief)
-                if (note.brief != reading.short) Text(reading.short)
-                Text(reading.long, fontSize = 18.sp, lineHeight = 28.sp)
-                if (data.options.memory) {
+                ImpulseCarousel(reading, data.options, detailed = true, rate = { rating ->
                     val k = reading.preferenceKey()
-                    Choices(
-                        listOf("Mehr davon", "Nicht mein Stil"),
-                        when (data.options.taste[k]) {
-                            1 -> "Mehr davon"
-                            -1 -> "Nicht mein Stil"
-                            else -> ""
-                        },
-                    ) { v ->
-                        vm.runAction {
-                            changeOptions {
-                                it.copy(taste = it.taste + (k to if (v == "Mehr davon") 1 else -1))
-                            }
-                        }
-                    }
-                }
+                    vm.runAction { changeOptions { it.copy(taste = it.taste + (k to rating)) } }
+                })
+
             }
         "Empfehlung" -> if (tip != null) Sheet(panel, { panel = "" }) { TipBody(stats, tip, vm) }
         "Zielpfad" -> Roadmap(stats, vm) { panel = "" }
