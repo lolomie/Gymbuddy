@@ -400,6 +400,42 @@ class CrewTests(unittest.TestCase):
                 server.cleanup(db,now+1810)
                 self.assertFalse(db.execute("select 1 from usage where bucket in ('auth-ip','registration-ip')").fetchall())
 
+    def test_closed_pilot_existing_username_bilateral_selected_moment(self):
+        pw='Synthetic-Strong-Password!'
+        with patch.dict(os.environ,pilot_env(CREW_MEDIA_ENABLED='0')):
+            names=('alice','bobby','carol','david')
+            for i,n in enumerate(names):
+                call('','register',_ip=f'192.0.2.{10+i}',username=n,name=n.title(),password=pw)
+            with patch.dict(os.environ,CREW_SELF_ENROLLMENT='0'):
+                self.assertEqual(call('','capabilities'),dict(usernameAccounts=True,registrationEnabled=False,mediaEnabled=False))
+                call('','register',503,username='closed',name='Closed',password=pw)
+                a,b,c,d=[call('','login_username',_ip=f'192.0.2.{20+i}',username=n,password=pw)['token'] for i,n in enumerate(names)]
+                aid,bid,cid,did=map(pid,(a,b,c,d))
+                self.assertIsNone(call(a,'discover',username='bob')['person'])
+                self.assertEqual(call(a,'discover',username='bobby')['person']['id'],bid)
+                call(a,'friend_request',username='bobby')
+                self.assertEqual(call(b,'feed')['incomingRequests'][0]['id'],aid)
+                self.assertEqual(call(a,'feed')['outgoingRequests'][0]['id'],bid)
+                self.assertFalse(call(b,'feed')['posts'])
+                call(a,'publish',403,other=bid,kind='radar',body='Trainiere gerade')
+                call(c,'friend_accept',403,other=aid)
+                call(b,'friend_accept',other=aid)
+                call(a,'friend_request',username='david');call(d,'friend_accept',other=aid)
+                post=call(a,'publish',other=bid,kind='radar',body='Trainiere gerade')['id']
+                self.assertIn(post,[p['id'] for p in call(b,'feed')['posts']])
+                for outsider in (c,d):
+                    self.assertNotIn(post,[p['id'] for p in call(outsider,'feed')['posts']])
+                    call(outsider,'react',403,post=post,body='🔥')
+                call(b,'mute',other=aid)
+                call(a,'publish',403,other=bid,kind='push',body='💪')
+                # Muting suppresses notification-style pushes, not an expressly shared private feed.
+                self.assertIn(post,[p['id'] for p in call(b,'feed')['posts']])
+                call(b,'block',other=aid)
+                self.assertNotIn(post,[p['id'] for p in call(b,'feed')['posts']])
+                call(b,'react',403,post=post,body='🔥')
+                call(a,'publish',403,other=bid,kind='radar',body='Training abgeschlossen')
+                self.assertIsNone(call(a,'discover',username='bobby')['person'])
+
     def test_pilot_account_cap_concurrent_and_no_legacy_creation(self):
         a=login('Existing');aid=pid(a)
         with server.tx() as db:

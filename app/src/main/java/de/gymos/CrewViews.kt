@@ -54,7 +54,7 @@ internal fun CrewScreen(a: Analysis, vm: GymViewModel, client: CrewClient = vm.c
     var searchComplete by remember { mutableStateOf(false) }
     var target by remember { mutableStateOf<JSONObject?>(null) }
     var audienceOpen by remember { mutableStateOf(false) }
-    var tab by remember { mutableStateOf("Momente") }
+    var tab by remember { mutableStateOf("Feed") }
     var plan by remember { mutableStateOf<String?>(null) }
     var tick by remember { mutableLongStateOf(Instant.now().epochSecond) }
     DisposableEffect(Unit) { onDispose { client.clearPhoto() } }
@@ -142,7 +142,7 @@ internal fun CrewScreen(a: Analysis, vm: GymViewModel, client: CrewClient = vm.c
             Action("Weiter offline") { if (recoveryOutput.isBlank() && !state.busy) close() }
             return@Column
         }
-        WrappedChoices(listOf("Momente", "Freunde", "Für dich", "Profil"), tab) { if (!state.busy && recoveryOutput.isBlank()) tab = it }
+        WrappedChoices(listOf("Feed", "Freunde", "Profil"), tab) { if (!state.busy && recoveryOutput.isBlank()) tab = it }
         val page = state.page
         if (page == null) {
             Hint("CREW konnte gerade nicht geladen werden. Dein Training läuft lokal weiter.")
@@ -279,7 +279,7 @@ internal fun CrewScreen(a: Analysis, vm: GymViewModel, client: CrewClient = vm.c
                     TextButton({
                         client.run(if (muted) "unmute" else "mute", JSONObject().put("other", id))
                     }) {
-                        Text(if (muted) "Stumm aufheben" else "Stummschalten")
+                        Text(if (muted) "Benachrichtigungen aktivieren" else "Benachrichtigungen stumm")
                     }
                     Confirm("Entfernen", "Freundschaft mit $label beenden?") {
                         client.run("remove", JSONObject().put("other", id))
@@ -333,7 +333,7 @@ internal fun CrewScreen(a: Analysis, vm: GymViewModel, client: CrewClient = vm.c
             }
         } else {
             val friends = page?.list("friends").orEmpty()
-            if (tab == "Momente") {
+            if (tab == "Feed") {
                 Heading("Momente", 24)
                 if (friends.isEmpty()) {
                     Panel {
@@ -360,10 +360,9 @@ internal fun CrewScreen(a: Analysis, vm: GymViewModel, client: CrewClient = vm.c
                 }
             }
             val shown = posts.filter {
-                (tab != "Für dich" || it.getString("author") != me) &&
-                    (state.mediaEnabled || it.getString("kind") != "snap")
+                state.mediaEnabled || it.getString("kind") != "snap"
             }
-            if (shown.isEmpty() && !state.busy && (friends.isNotEmpty() || tab != "Momente")) Hint("Keine aktuellen Beiträge.")
+            if (shown.isEmpty() && !state.busy && (friends.isNotEmpty() || tab != "Feed")) Hint("Keine aktuellen Beiträge.")
             shown.forEach { p ->
                 val id = p.getString("id")
                 val own = p.getString("author") == me
