@@ -17,7 +17,7 @@ def ratio(a, b):
 
 
 folder = Path("app/src/main/java/de/gymos")
-source = (folder / "Shell.kt").read_text() + (folder / "Scenarios.kt").read_text()
+source = (folder / "Shell.kt").read_text() + (folder / "Scenarios.kt").read_text() + (folder / "AccentPalettes.kt").read_text()
 groups = [
     ("Coach", ["17210F", "263317"], ["D8F872"], 7),
     ("Dark", ["F2F5EF", "B5BFB4", "D8F872", "A8B8FF"], ["101310", "1C221C", "263025"], 4.5),
