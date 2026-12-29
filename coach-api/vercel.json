@@ -1,1 +1,1 @@
-{"functions":{"api/coach.js":{"maxDuration":10}},"regions":["fra1"]}
+{"functions":{"api/coach.js":{"maxDuration":10,"includeFiles":"db/supabase-root-ca.crt"}},"regions":["fra1"]}

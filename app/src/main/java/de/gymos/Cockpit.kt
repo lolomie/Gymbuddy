@@ -9,11 +9,23 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.res.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+/** Mix uses the persona already selected for the current reading; it does not roll again. */
+internal fun visualCoachPersona(preferred: String, token: String): String =
+    when (preferred) {
+        "Beast", "Strategist", "Mentor" -> preferred
+        "Mix" -> listOf("Beast", "Strategist", "Mentor").getOrNull(
+            token.substringAfterLast(':').substringBefore('.').toIntOrNull() ?: -1
+        ) ?: "Mentor"
+        else -> "Mentor"
+    }
 
 @Composable
 fun CoachFace(
@@ -21,13 +33,21 @@ fun CoachFace(
     message: String,
     metric: String? = null,
     button: String? = null,
+    persona: String = "Mentor",
     click: () -> Unit = {},
 ) {
+    val beast = persona == "Beast"
+    val strategist = persona == "Strategist"
+    // One deliberately light mission card in the graphite interface. The Beast accent is
+    // restrained dark rust on lime (readable even in the light theme), not a new theme.
+    val heroAccent = if (beast) Color(0xFF842C12) else OnLimeSoft
+    val titleFont = if (beast) "sans-serif-condensed" else "sans-serif"
+    val titleSize = if (beast) 34 else if (strategist) 30 else 28
     Surface(Modifier.fillMaxWidth(), color = Lime, contentColor = OnLime, shape = coachShape) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(grid)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    Modifier.size(32.dp).background(OnLime, CircleShape),
+                    Modifier.size(36.dp).background(Ink, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -37,40 +57,64 @@ fun CoachFace(
                         modifier = Modifier.size(26.dp),
                     )
                 }
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(grid))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "DEIN COACH",
+                        color = OnLimeSoft,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        letterSpacing = 1.2.sp,
+                    )
+                    Text(
+                        when (persona) {
+                            "Beast" -> "BEAST  /  FOKUS"
+                            "Strategist" -> "STRATEGIST  /  PLAN"
+                            else -> "MENTOR  /  BALANCE"
+                        },
+                        color = heroAccent,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 12.sp,
+                        letterSpacing = .7.sp,
+                    )
+                }
+            }
+            if (beast) {
+                // A short editorial rule adds intensity without a competing bright card.
+                Box(Modifier.width(42.dp).height(3.dp).background(heroAccent, CircleShape))
+            }
+            if (strategist && metric != null) {
                 Text(
-                    "DEIN COACH",
-                    color = OnLimeSoft,
+                    metric,
+                    color = OnLime,
                     fontWeight = FontWeight.Black,
-                    fontSize = 12.sp,
-                    letterSpacing = 1.6.sp,
+                    fontSize = 30.sp,
+                    lineHeight = 34.sp,
+                    modifier = Modifier.semantics { heading() },
                 )
             }
             Text(
-                title.uppercase(Locale.GERMAN),
-                fontFamily =
-                    androidx.compose.ui.text.font.FontFamily(
-                        androidx.compose.ui.text.font.Typeface(
-                            android.graphics.Typeface.create(
-                                "sans-serif-condensed",
-                                android.graphics.Typeface.BOLD,
-                            )
-                        )
-                    ),
+                if (beast) title.uppercase(Locale.GERMAN) else title,
+                fontFamily = androidx.compose.ui.text.font.FontFamily(
+                    androidx.compose.ui.text.font.Typeface(
+                        android.graphics.Typeface.create(titleFont, android.graphics.Typeface.BOLD)
+                    )
+                ),
                 color = OnLime,
-                fontWeight = FontWeight.Black,
-                fontSize = 34.sp,
-                lineHeight = 36.sp,
-                letterSpacing = (-.7).sp,
+                fontWeight = if (beast || strategist) FontWeight.Black else FontWeight.Bold,
+                fontSize = titleSize.sp,
+                lineHeight = (titleSize + 4).sp,
+                letterSpacing = if (beast) (-.7).sp else (-.3).sp,
+                modifier = Modifier.semantics { heading() },
             )
             Text(
                 message,
                 color = OnLimeSoft,
                 fontSize = 16.sp,
                 lineHeight = 24.sp,
-                fontWeight = FontWeight.Medium,
+                fontWeight = if (beast) FontWeight.Medium else FontWeight.Normal,
             )
-            if (metric != null)
+            if (!strategist && metric != null)
                 Text(
                     metric,
                     color = OnLime,
@@ -83,14 +127,18 @@ fun CoachFace(
                     click,
                     Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     shape = rounded,
-                    colors =
-                        ButtonDefaults.buttonColors(containerColor = OnLime, contentColor = Lime),
-                ) {
-                    Text(button, fontWeight = FontWeight.Bold)
-                }
+                    colors = ButtonDefaults.buttonColors(containerColor = Ink, contentColor = Lime),
+                ) { Text(button, fontWeight = FontWeight.Bold) }
         }
     }
 }
+
+internal fun weekDayStatus(done: Boolean, planned: Boolean, today: Boolean): String = buildList {
+    if (today) add("Heute")
+    if (done) add("Abgeschlossen")
+    if (planned) add("Geplant")
+    if (!done && !planned) add("Kein Training geplant")
+}.joinToString(", ")
 
 @Composable
 fun WeekStrip(stats: Analysis) {
@@ -105,53 +153,72 @@ fun WeekStrip(stats: Analysis) {
             label = "Wochenziel",
         )
     val accent = Accent
-    val base = Line
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { Label("Diese Woche") }
-            Hint("${stats.count} / $goal Einheiten")
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // Never fit seven tiny, clipped day cells into a narrow panel at high font scale.
+        val columns = when {
+            fontScale >= 1.8f && maxWidth < 320.dp -> 3
+            fontScale > 1.25f || maxWidth < 280.dp -> 4
+            else -> 7
         }
-        Row(Modifier.fillMaxWidth()) {
-            weekdays.forEachIndexed { i, label ->
-                val date = stats.week.plusDays(i.toLong())
-                val done = stats.history.any { it.start.date(stats.zone) == date }
-                val planned =
-                    data.schedule.any {
-                        it.weekday == i + 1 &&
-                            date.toEpochDay() >= it.since &&
-                            date.toEpochDay() < (it.until ?: Long.MAX_VALUE)
-                    }
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        label,
-                        fontSize = 12.sp,
-                        color = if (stats.today == date) Accent else Muted,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Box(
-                        Modifier.size(32.dp)
-                            .background(if (done) Lime else Raised, CircleShape)
-                            .border(
-                                1.dp,
-                                if (date == stats.today) Accent else Color.Transparent,
-                                CircleShape,
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (done)
-                            Icon(
-                                androidx.compose.material.icons.Icons.Default.Check,
-                                "Training am " + date.short(),
-                                tint = OnLime,
-                            )
-                        else Text(date.dayOfMonth.toString(), fontSize = 12.sp)
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Canvas(Modifier.size(6.dp)) { if (planned) drawCircle(accent) }
+        val circle = if (fontScale > 1.25f) 42.dp else 32.dp
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (fontScale > 1.25f || maxWidth < 260.dp) {
+                Label("Diese Woche")
+                Hint("${stats.count} / $goal Einheiten")
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { Label("Diese Woche") }
+                    Hint("${stats.count} / $goal Einheiten")
                 }
             }
+            weekdays.indices.chunked(columns).forEach { dayIndices ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    dayIndices.forEach { i ->
+                        val date = stats.week.plusDays(i.toLong())
+                        val done = stats.history.any { it.start.date(stats.zone) == date }
+                        val planned = data.schedule.any {
+                            it.weekday == i + 1 &&
+                                date.toEpochDay() >= it.since &&
+                                date.toEpochDay() < (it.until ?: Long.MAX_VALUE)
+                        }
+                        val today = stats.today == date
+                        val spokenDate = date.format(DateTimeFormatter.ofPattern("EEEE, d. MMMM", Locale.GERMAN))
+                        Column(
+                            Modifier.weight(1f).clearAndSetSemantics {
+                                contentDescription = spokenDate
+                                stateDescription = weekDayStatus(done, planned, today)
+                            },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                weekdays[i],
+                                fontSize = 12.sp,
+                                color = if (today) Accent else Muted,
+                                fontWeight = if (today) FontWeight.ExtraBold else FontWeight.Bold,
+                            )
+                            Box(
+                                Modifier.size(circle)
+                                    .background(if (done) Lime else Raised, CircleShape)
+                                    .border(if (today) 2.dp else 0.dp,
+                                        if (today) accent else Color.Transparent, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (done)
+                                    Icon(androidx.compose.material.icons.Icons.Default.Check,
+                                        null, tint = OnLime)
+                                else Text(date.dayOfMonth.toString(), fontSize = 12.sp)
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Canvas(Modifier.size(6.dp)) { if (planned) drawCircle(accent) }
+                        }
+                    }
+                    repeat(columns - dayIndices.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+            Hint("✓ Abgeschlossen · • Geplant · Ring: heute")
+            Track(ratio)
         }
-        Track(ratio)
     }
 }
 
@@ -316,11 +383,13 @@ fun Coach(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit) {
     var panel by remember { mutableStateOf("") }
     val reading = keepReading(stats, vm)
     val note = stats.voice(reading)
+    val heroPersona = visualCoachPersona(data.options.persona, reading.token)
     if (data.live != null)
         CoachFace(
             "Deine Einheit läuft.",
             if (data.options.quotes) note.brief else "Deine Sätze sind gespeichert.",
             button = "Weitertrainieren",
+            persona = heroPersona,
         ) {
             go(1)
         }
@@ -344,6 +413,7 @@ fun Coach(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit) {
                 it.fmt() + " kg  /  " + (saved?.rows() ?: tip.reps).joinToString(" / ")
             },
             "Empfehlung ansehen",
+            persona = heroPersona,
         ) {
             panel = "Empfehlung"
         }
@@ -352,6 +422,7 @@ fun Coach(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit) {
             if (data.phases.any { it.status == PAUSED }) "Ziel pausiert." else "Dein Anfang zählt.",
             "Nach zwei vergleichbaren Einheiten prüfe ich deine Last.",
             button = if (data.activeDays.isEmpty()) "Training planen" else "Training ansehen",
+            persona = heroPersona,
         ) {
             go(1)
         }

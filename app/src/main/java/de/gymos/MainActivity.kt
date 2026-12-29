@@ -30,6 +30,8 @@ class GymApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // The optional native inference process must not open training data or schedule jobs.
+        if (isLocalAiProcess(this)) return
         CoroutineScope(Dispatchers.IO).launch {
             val data =
                 try {
@@ -67,6 +69,7 @@ object Storage {
 }
 
 internal val onlineCoachKey = booleanPreferencesKey("onlineCoachOwnerV1")
+private val betaCoachSelectedKey = booleanPreferencesKey("cloudCoachSelectedV1")
 
 @HiltViewModel
 class GymViewModel @Inject constructor(val store: Store) : ViewModel() {
@@ -80,18 +83,64 @@ class GymViewModel @Inject constructor(val store: Store) : ViewModel() {
             .catch { message.value = "Datenbank konnte nicht geladen werden." }
             .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    internal val cloudCoachBeta by lazy { CloudCoachBeta(store.context) }
+    private val pauseNetworkCoach = MutableStateFlow(false)
     private val coachAccess = CoachOwnerAccess(store.context)
     val coachFingerprint = coachAccess.fingerprint
     val coachAccessBusy = MutableStateFlow(false)
 
     init {
-        if (onlineCoachConfigured) viewModelScope.launch { coachAccess.reload() }
+        if (onlineCoachConfigured) viewModelScope.launch {
+            coachAccess.reload()
+            cloudCoachBeta.reload()
+        }
     }
 
-    val onlineCoachEnabled = combine(store.context.preferences.data, coachFingerprint) { prefs, fingerprint ->
-        onlineCoachConfigured && fingerprint != null && prefs[onlineCoachKey] == true
+    val onlineCoachEnabled = combine(store.context.preferences.data, coachFingerprint, pauseNetworkCoach) { prefs, fingerprint, paused ->
+        !paused && onlineCoachConfigured && fingerprint != null && prefs[onlineCoachKey] == true
     }.catch { if (it is java.io.IOException) emit(false) else throw it }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    val cloudCoachSelected = combine(store.context.preferences.data, cloudCoachBeta.status, pauseNetworkCoach) { prefs, status, paused ->
+        !paused && onlineCoachConfigured && status == CloudCoachBetaStatus.ENABLED && prefs[betaCoachSelectedKey] == true
+    }.catch { if (it is java.io.IOException) emit(false) else throw it }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    fun setCloudCoachSelected(enabled: Boolean) {
+        viewModelScope.launch {
+            store.context.preferences.edit { prefs ->
+                prefs[betaCoachSelectedKey] = enabled && cloudCoachBeta.status.value == CloudCoachBetaStatus.ENABLED
+                if (enabled) prefs[onlineCoachKey] = false
+            }
+        }
+    }
+
+    // Explicit local selection never silently restores a previously used network mode.
+    fun pauseAllCloudCoaches() {
+        pauseNetworkCoach.value = true
+        viewModelScope.launch {
+            try {
+                store.context.preferences.edit {
+                    it[betaCoachSelectedKey] = false
+                    it[onlineCoachKey] = false
+                }
+                pauseNetworkCoach.value = false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                message.value = "Cloud-KI bleibt vorsichtshalber deaktiviert."
+            }
+        }
+    }
+
+    internal suspend fun resetAllCoachData() {
+        pauseNetworkCoach.value = true
+        store.context.preferences.edit { it.remove(betaCoachSelectedKey) }
+        if (!cloudCoachBeta.revoke()) message.value = "Cloud-KI lokal aus; Serverwiderruf kann online wiederholt werden."
+        forgetCoachAccess()
+        DeviceCoach.get(store.context).removeModel()
+        pauseNetworkCoach.value = false
+    }
 
     internal fun personalCoachEngine() = configuredOnlineCoach(coachAccess)
 
@@ -126,7 +175,10 @@ class GymViewModel @Inject constructor(val store: Store) : ViewModel() {
                 val token = if (onlineCoachConfigured) coachAccess.token() else null
                 val verified = token != null && CoachHttps(BuildConfig.COACH_URL, token).verifyOwner()
                 val ready = verified && fingerprint != null && fingerprint == coachFingerprint.value
-                store.context.preferences.edit { it[onlineCoachKey] = ready }
+                store.context.preferences.edit {
+                    it[onlineCoachKey] = ready
+                    if (ready) it[betaCoachSelectedKey] = false
+                }
                 if (!ready) message.value = "Persönlicher Testzugang noch nicht freigegeben oder nicht erreichbar. Lokal weiter."
             } catch (e: CancellationException) {
                 throw e

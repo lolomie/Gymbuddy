@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -199,6 +200,7 @@ fun Heading(text: String, size: Int = 20) {
         lineHeight = (size + 5).sp,
         fontWeight = FontWeight.ExtraBold,
         letterSpacing = (-0.5).sp,
+        modifier = Modifier.semantics { heading() },
     )
 }
 
@@ -222,7 +224,10 @@ fun Primary(text: String, enabled: Boolean = true, play: Boolean = false, action
         Modifier.fillMaxWidth().heightIn(min = 56.dp),
         enabled = enabled,
         shape = RoundedCornerShape(14.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = Lime, contentColor = OnLime),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+        ),
     ) {
         if (play) Icon(Icons.Default.PlayArrow, null, Modifier.padding(end = 6.dp))
         Text(
@@ -308,25 +313,43 @@ fun Field(
 }
 
 @Composable
+private fun SingleChoice(label: String, selected: Boolean, change: () -> Unit) {
+    FilterChip(
+        selected,
+        change,
+        label = { Text(label, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium) },
+        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+        leadingIcon = if (selected) {
+            { Icon(Icons.Default.Check, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onPrimary) }
+        } else null,
+        shape = RoundedCornerShape(14.dp),
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = Accent,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+        ),
+    )
+}
+
+@Composable
 fun Choices(items: List<String>, current: String, change: (String) -> Unit) {
     Row(
-        Modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        Modifier.selectableGroup().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(grid),
     ) {
-        items.forEach { label ->
-            FilterChip(
-                current == label,
-                { change(label) },
-                label = { Text(label, fontWeight = FontWeight.Bold) },
-                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
-                shape = RoundedCornerShape(14.dp),
-                colors =
-                    FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = Accent,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
-            )
-        }
+        items.forEach { label -> SingleChoice(label, current == label) { change(label) } }
+    }
+}
+
+/** Keeps short lists and all their choices visible on narrow, large-font screens. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun WrappedChoices(items: List<String>, current: String, change: (String) -> Unit) {
+    FlowRow(
+        Modifier.fillMaxWidth().selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(grid),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        items.forEach { label -> SingleChoice(label, current == label) { change(label) } }
     }
 }
 
@@ -448,7 +471,7 @@ fun GymScreen(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit) {
                             }
                         }
                         Row(
-                            Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            Modifier.fillMaxWidth().selectableGroup().padding(vertical = 8.dp),
                             verticalAlignment = Alignment.Top,
                         ) {
                             labels.forEachIndexed { i, name ->
@@ -468,6 +491,11 @@ fun GymScreen(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit) {
                                         Modifier.size(52.dp, 32.dp)
                                             .background(
                                                 if (active) Raised else Color.Transparent,
+                                                RoundedCornerShape(14.dp),
+                                            )
+                                            .border(
+                                                if (active) 1.dp else 0.dp,
+                                                if (active) Accent else Color.Transparent,
                                                 RoundedCornerShape(14.dp),
                                             ),
                                         contentAlignment = Alignment.Center,
@@ -499,7 +527,7 @@ fun GymScreen(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit) {
                                         name,
                                         fontSize = 12.sp,
                                         lineHeight = 15.sp,
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Medium,
                                         color = tint,
                                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                     )

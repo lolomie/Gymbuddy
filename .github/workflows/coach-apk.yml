@@ -8,7 +8,11 @@ on:
         type: boolean
         default: false
       owner_coach:
-        description: Persönlicher Online-Entwicklertest (kein Schlüssel im Build)
+        description: Optionaler Cloud-KI/Beta-Endpunkt (kein gemeinsamer Schlüssel im Build)
+        type: boolean
+        default: false
+      local_ai_runtime:
+        description: Optionale Geräte-KI einbinden (Modell bleibt separater Download)
         type: boolean
         default: false
       crew_endpoint:
@@ -46,7 +50,7 @@ jobs:
               with build_opener(NoRedirect()).open(request, timeout=15):
                   raise SystemExit("::error::Anonymer Zugriff wurde nicht abgelehnt.")
           except HTTPError as error:
-              if error.code not in (401, 403):
+              if error.code not in (302, 401, 403):
                   raise SystemExit(f"::error::Unerwarteter HTTP-Status {error.code}.")
               print(f"::notice::Anonymer Zugriff abgelehnt (HTTP {error.code}).")
           except (URLError, TimeoutError):
@@ -107,20 +111,24 @@ jobs:
               encoding="ascii",
           )
           signing_key = os.environ["APK_SIGNING_KEY_BASE64"]
-          if signing_key:
-              path = Path.home() / ".android" / "debug.keystore"
-              path.parent.mkdir(parents=True, exist_ok=True)
-              path.write_bytes(base64.b64decode(signing_key, validate=True))
+          if not signing_key:
+              raise SystemExit("Ursprünglicher APK-Signaturschlüssel fehlt. Kein Update veröffentlichen.")
+          path = Path.home() / ".android" / "debug.keystore"
+          path.parent.mkdir(parents=True, exist_ok=True)
+          path.write_bytes(base64.b64decode(signing_key, validate=True))
           PY
 
       - name: Tests, Lint und APK-Build
         env:
           CREW_ENDPOINT: ${{ inputs.crew_endpoint }}
+          LOCAL_AI_RUNTIME: ${{ inputs.local_ai_runtime }}
         run: |
+          flags=()
+          if [ "$LOCAL_AI_RUNTIME" = "true" ]; then flags+=("-PlocalAiRuntime=true"); fi
           if [ -n "$CREW_ENDPOINT" ]; then
-            ./gradlew --no-daemon --no-build-cache --no-configuration-cache "-PcrewUrl=$CREW_ENDPOINT" testDebugUnitTest lintDebug assembleDebug
+            ./gradlew --no-daemon --no-build-cache --no-configuration-cache "${flags[@]}" "-PcrewUrl=$CREW_ENDPOINT" testDebugUnitTest lintDebug assembleDebug
           else
-            ./gradlew --no-daemon --no-build-cache --no-configuration-cache testDebugUnitTest lintDebug assembleDebug
+            ./gradlew --no-daemon --no-build-cache --no-configuration-cache "${flags[@]}" testDebugUnitTest lintDebug assembleDebug
           fi
 
       - name: Signierte APK verschlüsseln
@@ -128,7 +136,7 @@ jobs:
           APK_ARCHIVE_PASSWORD: ${{ secrets.APK_ARCHIVE_PASSWORD }}
         run: |
           apk=app/build/outputs/apk/debug/app-debug.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+          python3 tools/check_apk_signer.py --apksigner "$ANDROID_HOME/build-tools/35.0.0/apksigner" "$apk"
           mkdir -p encrypted
           cp "$apk" encrypted/GYM.OS-Coach-debug.apk
           cd encrypted

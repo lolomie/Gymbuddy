@@ -1,0 +1,69 @@
+package de.gymos
+
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+
+@Composable
+fun DeviceCoachSettings(onLocalPreferenceChanged: () -> Unit = {}) {
+    val context = LocalContext.current
+    val device = remember(context) { DeviceCoach.get(context) }
+    val state by device.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    var importer by remember { mutableStateOf<Job?>(null) }
+    var showInfo by remember { mutableStateOf(false) }
+    var openError by remember { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && importer?.isActive != true) importer = scope.launch { device.importModel(uri) }
+    }
+    Panel {
+        Heading("Geräte-KI")
+        when {
+            !state.runtimeAvailable -> Hint("In diesem Build nicht enthalten. Der Offline-Coach funktioniert weiterhin.")
+            !state.supportedDevice -> Hint("Dieses Gerät erfüllt die aktuellen Anforderungen nicht. Der Offline-Coach bleibt verfügbar.")
+            else -> {
+                Hint(if (state.installed) "Modell installiert · ohne Internet nutzbar" else "Optional · einmalig 614 MB · danach offline")
+                state.progress?.let { progress ->
+                    Text("Modell wird geprüft · ${(progress * 100).toInt()} %")
+                    LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                    Action("Abbrechen") { importer?.cancel() }
+                } ?: run {
+                    if (state.installed) {
+                        Toggle("Geräte-KI bevorzugen", state.enabled) {
+                            onLocalPreferenceChanged()
+                            device.setEnabled(it)
+                        }
+                        Hint("Geräte-KI sendet nichts an die Cloud. Beim Wechsel bleibt die belegte Offline-Antwort aktiv, bis du Cloud-KI ausdrücklich auswählst.")
+                        if (!state.busy) Confirm("Modell entfernen", "Nur das heruntergeladene KI-Modell und seinen Cache löschen? Deine Trainingsdaten bleiben erhalten.") {
+                            onLocalPreferenceChanged()
+                            scope.launch { device.removeModel() }
+                        }
+                    } else {
+                        Primary("Modell importieren", !state.busy) { picker.launch(arrayOf("*/*")) }
+                        TextButton(onClick = {
+                            openError = runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(DeviceCoachArtifact.URL)))
+                            }.isFailure
+                        }) { Text("Modell herunterladen") }
+                        if (openError) Hint("Kein Browser verfügbar. Importiere die geprüfte Modelldatei manuell.")
+                    }
+                }
+                state.message?.let { Hint(it) }
+                TextButton(onClick = { showInfo = !showInfo }) { Text(if (showInfo) "Weniger anzeigen" else "Datenschutz & Anforderungen") }
+                if (showInfo) {
+                    Hint("Qwen3-0.6B (Apache 2.0) verarbeitet ausgewählte Trainingsfakten auf deinem Gerät. Keine Namen, Notizen oder die Freitextfrage im Modell-Prompt. Keine Anmeldung nötig. Der optionale Download öffnet einen Browser; GYM.OS sendet keine Trainingsdaten dorthin. Empfohlen sind ein modernes 64-Bit-ARM-Gerät, mindestens 6 GB RAM und ausreichend freier Speicher. Keine medizinischen Diagnosen oder automatisch geänderten Trainingspläne.")
+                }
+            }
+        }
+    }
+}

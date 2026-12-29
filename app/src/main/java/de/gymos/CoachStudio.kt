@@ -7,6 +7,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.*
 import java.time.YearMonth
@@ -115,12 +116,36 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
     var dialog by remember { mutableStateOf("") }
     val focus = LocalFocusManager.current
     val onlineCoach by vm.onlineCoachEnabled.collectAsState()
+    val betaCoach by vm.cloudCoachSelected.collectAsState()
+    var interpreting by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val device = remember(context) { DeviceCoach.get(context) }
+    val deviceState by device.state.collectAsState()
+    val devicePreferred = deviceState.enabled
+    var cancelExplanation by remember { mutableStateOf(false) }
     val answer by
-        produceState<Answer?>(null, query, onlineCoach) {
+        produceState<Answer?>(null, query, onlineCoach, betaCoach, devicePreferred, cancelExplanation) {
             value = null
             val request = query ?: return@produceState
-            val engine = if (onlineCoach) vm.personalCoachEngine() else LocalCoach
-            value = withContext(Dispatchers.Default) { engine.answer(a, request) }
+            val verified = withContext(Dispatchers.Default) { LocalCoach.ask(a, request) }
+            value = verified
+            if (cancelExplanation) return@produceState
+            // Explicitly selected local mode never silently switches to the Cloud.
+            interpreting = devicePreferred || betaCoach || onlineCoach
+            try {
+                when {
+                    devicePreferred -> {
+                        val explanation = device.explain(verified, a.data)
+                        if (explanation != null) value = verified.copy(onlineExplanation = explanation)
+                    }
+                    betaCoach -> {
+                        val explanation = vm.cloudCoachBeta.explain(verified, a.data.options.persona)
+                        if (explanation != null) value = verified.copy(onlineExplanation = explanation)
+                    }
+                    onlineCoach -> value = withContext(Dispatchers.Default) { vm.personalCoachEngine().answer(a, request) }
+                    else -> Unit
+                }
+            } finally { interpreting = false }
         }
     fun send(raw: String) {
         if (raw.isBlank()) return
@@ -135,11 +160,12 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
                     it.startsWith("gestern")
             }
         previous = last
+        cancelExplanation = false
         query = if (follow && last != null) last.copy(text = raw) else Question(raw)
         text = ""
     }
     Sheet("Frag deinen Coach", close) {
-        Label(if (onlineCoach) "KI-Coach aktiv" else "Lokal · ohne Cloud-KI")
+        Label(when { devicePreferred -> "Geräte-KI · lokal"; betaCoach -> "Cloud-KI · Beta"; onlineCoach -> "Cloud-KI · Entwicklertest"; else -> "Offline-Coach" })
         if (query == null) {
             Title("Was willst du wissen?")
             val chips =
@@ -178,11 +204,15 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
                 }
                 ans.onlineExplanation?.let { explanation ->
                     Panel {
-                        Label("KI-Einordnung")
+                        Label(if (devicePreferred) "KI-Einordnung · auf Gerät" else "KI-Einordnung · Cloud")
                         Text(explanation, fontSize = 17.sp, lineHeight = 25.sp)
                     }
                 }
-                ans.options.forEach { e -> Route(e.label) { query = q.copy(exercise = e.id) } }
+                if (interpreting && !cancelExplanation) {
+                    Hint(if (devicePreferred) "Deine Geräte-KI ordnet die Fakten ein …" else "Die Cloud-KI ordnet die Zusammenfassung ein …")
+                    TextButton({ cancelExplanation = true }) { Text("Abbrechen") }
+                }
+                ans.options.forEach { e -> Route(e.label) { cancelExplanation = false; query = q.copy(exercise = e.id) } }
                 if (ans.evidence.isNotEmpty())
                     Route("Grundlage ansehen", "${ans.evidence.size} Übungsblöcke") {
                         dialog = "Belege"
@@ -224,7 +254,8 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
             }) {
                 Text("Neue Unterhaltung")
             }
-        Hint("Dein Fragetext bleibt auf diesem Gerät.")
+        Hint(if (devicePreferred || (!onlineCoach && !betaCoach)) "Dein Fragetext bleibt auf diesem Gerät."
+            else "Dein Fragetext bleibt lokal. In freigegebenen Cloud-Fragen werden nur ausgewählte Fakten übertragen.")
     }
     when (dialog) {
         "Belege" ->

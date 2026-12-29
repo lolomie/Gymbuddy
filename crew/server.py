@@ -11,6 +11,7 @@ from starlette.concurrency import run_in_threadpool
 
 app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
 DAY=86400
+MEDIA_CONSENT_VERSION='crew-photo-v1'
 
 def media_enabled():
     # Only an explicit opt-in permits hosted photo testing. A local SQLite
@@ -23,6 +24,13 @@ def media_enabled():
 def media_guard(op,p):
     if not media_enabled() and (op=='media' or (op=='publish' and p.get('kind')=='snap') or 'image' in p):
         raise HTTPException(403,'CREW_MEDIA_DISABLED')
+    # The hosted client must show the current retention notice and obtain a
+    # deliberate acceptance for each photo. This version marker enforces the
+    # client protocol, not independent evidence that a person read the notice.
+    if (op=='publish' and p.get('kind')=='snap' and
+            (os.getenv('VERCEL') or os.getenv('CREW_PG_DSN')) and
+            p.get('mediaConsent')!=MEDIA_CONSENT_VERSION):
+        raise HTTPException(403,'CREW_MEDIA_CONSENT_REQUIRED')
 
 def dbfile():
     return os.environ['CREW_DB']

@@ -31,7 +31,7 @@ def test_privacy():
     connect(a,b)
     connect(a,d)
     key=str(uuid.uuid4())
-    data=dict(other=pid(b),kind='snap',image=photo(),request=key)
+    data=dict(other=pid(b),kind='snap',image=photo(),request=key,mediaConsent=server.MEDIA_CONSENT_VERSION)
     post=call(a,'publish',**data)['id']
     assert call(a,'publish',**data)['id']==post
     assert b'location' not in base64.b64decode(call(b,'media',post=post)['image'])
@@ -68,7 +68,7 @@ def test_group():
 def test_limits():
     a,b=map(login,'AB')
     connect(a,b)
-    x=dict(other=pid(b),kind='snap')
+    x=dict(other=pid(b),kind='snap',mediaConsent=server.MEDIA_CONSENT_VERSION)
     call(a,'publish',422,image='xxx',**x)
     def send(i):
         try:return call(a,'publish',image=photo(),**x)['id']
@@ -154,11 +154,51 @@ class CrewTests(unittest.TestCase):
                 self.assertEqual(r.json(),{'detail':'CREW_MEDIA_DISABLED'})
                 self.assertEqual(r.headers['Cache-Control'],'no-store')
 
+    def test_hosted_media_consent_rejected_before_decode_or_db(self):
+        client=TestClient(server.app)
+        samples=[{}, {'mediaConsent':None}, {'mediaConsent':'crew-photo-v0'},
+                 {'mediaConsent':'crew-photo-v1 '}, {'mediaConsent':True},
+                 {'mediaConsent':['crew-photo-v1']}]
+        # Test both a hosted Vercel environment and a non-Vercel PostgreSQL
+        # deployment. Neither dummy DSN may ever be connected to.
+        for hosted in (False,True):
+            env=dict(CREW_ENABLED='1',CREW_PG_DSN='not-a-real-connection',CREW_MEDIA_ENABLED='1')
+            if hosted:env['VERCEL']='1'
+            with patch.dict(os.environ,env,clear=True), \
+                 patch.object(server,'jpeg',side_effect=AssertionError('unexpected image decoding')), \
+                 patch.object(server,'tx',side_effect=AssertionError('unexpected DB access')):
+                for fields in samples:
+                    r=client.post('/v1',json=dict(op='publish',kind='snap',image='not-an-image',**fields))
+                    self.assertEqual(r.status_code,403)
+                    self.assertEqual(r.json(),{'detail':'CREW_MEDIA_CONSENT_REQUIRED'})
+                    self.assertEqual(r.headers['Cache-Control'],'no-store')
+                # Correct consent cannot override a disabled media feature.
+                with patch.dict(os.environ,CREW_MEDIA_ENABLED='0'):
+                    r=client.post('/v1',json=dict(op='publish',kind='snap',image='not-an-image',mediaConsent=server.MEDIA_CONSENT_VERSION))
+                    self.assertEqual(r.json(),{'detail':'CREW_MEDIA_DISABLED'})
+                    self.assertEqual(r.status_code,403)
+
+    def test_photo_consent_required_only_hosted(self):
+        a,b=map(login,'AB')
+        connect(a,b)
+        x=dict(kind='snap',other=pid(b),image=photo())
+        if os.getenv('VERCEL') or os.getenv('CREW_PG_DSN'):
+            call(a,'publish',403,**x)
+            call(a,'publish',403,mediaConsent='crew-photo-v0',**x)
+            with server.tx() as db:self.assertEqual(db.execute('select count(*) from media').fetchone()[0],0)
+            post=call(a,'publish',mediaConsent=server.MEDIA_CONSENT_VERSION,**x)['id']
+        else:
+            # Unhosted local SQLite remains compatible with older clients.
+            post=call(a,'publish',**x)['id']
+        self.assertIn('image',call(b,'media',post=post))
+        week=call(a,'publish',kind='week',other=pid(b),body='Wochenziel erreicht')['id']
+        self.assertIn(week,[p['id'] for p in call(b,'feed')['posts']])
+
     def test_disabled_media_keeps_text_and_filters_old_snap(self):
         a,b=map(login,'AB')
         connect(a,b)
         self.assertIs(call(a,'feed')['mediaEnabled'],True)
-        snap=call(a,'publish',kind='snap',other=pid(b),image=photo())['id']
+        snap=call(a,'publish',kind='snap',other=pid(b),image=photo(),mediaConsent=server.MEDIA_CONSENT_VERSION)['id']
         with patch.dict(os.environ,CREW_MEDIA_ENABLED='0'):
             with server.tx() as db:code=server.grant(db)
             logged_in=call('','login',code=code,name='C')
@@ -208,8 +248,8 @@ class CrewTests(unittest.TestCase):
         for friend in (b,d):
             connect(a,friend)
             call(friend,'accept',code=call(a,'invite',team=t)['code'])
-        call(a,'publish',409,team=t,audience=[pid(b)],kind='snap',image=photo())
-        p=call(a,'publish',team=t,audience=[pid(b),pid(d)],kind='snap',image=photo())['id']
+        call(a,'publish',409,team=t,audience=[pid(b)],kind='snap',image=photo(),mediaConsent=server.MEDIA_CONSENT_VERSION)
+        p=call(a,'publish',team=t,audience=[pid(b),pid(d)],kind='snap',image=photo(),mediaConsent=server.MEDIA_CONSENT_VERSION)['id']
         call(a,'kick',team=t,other=pid(d))
         call(d,'media',403,post=p)
         call(b,'media',post=p)
@@ -248,7 +288,7 @@ class CrewTests(unittest.TestCase):
     def test_expired_photos_worker_without_user_activity(self):
         a,b=map(login,'AB')
         connect(a,b)
-        post=call(a,'publish',kind='snap',other=pid(b),image=photo())['id']
+        post=call(a,'publish',kind='snap',other=pid(b),image=photo(),mediaConsent=server.MEDIA_CONSENT_VERSION)['id']
         with server.tx() as db:
             db.execute('update post set expires=0 where id=?',(post,))
             self.assertIsNotNone(db.execute('select 1 from media where post=?',(post,)).fetchone())

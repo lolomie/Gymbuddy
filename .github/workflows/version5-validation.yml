@@ -21,7 +21,7 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-36 build-tools;35.0.0'
           log-accepted-android-sdk-licenses: 'false'
-      - name: Restore existing optional APK signing key
+      - name: Restore update signing key when available
         env:
           APK_SIGNING_KEY_BASE64: ${{ secrets.APK_SIGNING_KEY_BASE64 }}
         run: |
@@ -56,7 +56,17 @@ jobs:
           with zipfile.ZipFile("validation-apk/GYM.OS-5.0-private-test.apk") as apk:
               assert all(b"COACH_APP_SECRET" not in apk.read(p) for p in apk.namelist() if p.endswith(".dex"))
           PY
-      - name: Encrypt artifacts only if archive password already exists
+      - name: Verify the historical signing certificate before any distribution
+        id: continuity
+        run: |
+          if python3 tools/check_apk_signer.py --apksigner "$ANDROID_HOME/build-tools/35.0.0/apksigner" validation-apk/*.apk; then
+            echo "matched=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "matched=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Validation APKs have no verified update signer; no artifacts distributed."
+          fi
+      - name: Encrypt artifacts only if the pinned signer and archive password are verified
+        if: steps.continuity.outputs.matched == 'true'
         env:
           APK_ARCHIVE_PASSWORD: ${{ secrets.APK_ARCHIVE_PASSWORD }}
         run: |
@@ -67,11 +77,36 @@ jobs:
             echo "::notice::No existing archive password; APKs remain in runner only."
           fi
       - uses: actions/upload-artifact@v7
+        if: steps.continuity.outputs.matched == 'true'
         with:
           name: GYM.OS-5.0-validation-encrypted
           path: validation-apk/GYM.OS-5.0-validation.7z
           if-no-files-found: warn
           retention-days: 7
+  optional-local-ai:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4.0.4
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: 'false'
+      - name: Optional offline device AI compile and test (no model, no network permission)
+        run: |
+          ./gradlew --no-daemon -PlocalAiRuntime=true testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump xmltree app/build/outputs/apk/debug/app-debug.apk AndroidManifest.xml | tee /tmp/local-ai-manifest
+          grep -F 'de.gymos.deviceai.LocalAiService' /tmp/local-ai-manifest
+          grep -F ':localai' /tmp/local-ai-manifest
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions app/build/outputs/apk/debug/app-debug.apk | tee /tmp/local-ai-permissions
+          ! grep -F 'android.permission.INTERNET' /tmp/local-ai-permissions
   backend:
     runs-on: ubuntu-24.04
     steps:
@@ -84,7 +119,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: cd coach-api && node --test
+      - run: cd coach-api && npm ci --ignore-scripts && npm test
       - run: |
           python tools/check_migrations.py
           python tools/check_voice.py

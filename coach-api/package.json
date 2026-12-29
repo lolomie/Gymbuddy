@@ -1,1 +1,1 @@
-{"name":"gym-os-owner-coach","version":"5.0.0","private":true,"engines":{"node":"24.x"},"scripts":{"test":"node --test"}}
+{"name":"gym-os-coach","version":"5.0.0","private":true,"engines":{"node":"24.x"},"scripts":{"test":"node --test"},"dependencies":{"pg":"8.23.1"}}

@@ -51,7 +51,7 @@ class PostgresCrewTests(test_server.CrewTests):
     def test_scheduled_sql_expiry(self):
         a,b=map(test_server.login,'AB')
         test_server.connect(a,b)
-        post=test_server.call(a,'publish',kind='snap',other=test_server.pid(b),image=test_server.photo())['id']
+        post=test_server.call(a,'publish',kind='snap',other=test_server.pid(b),image=test_server.photo(),mediaConsent=server.MEDIA_CONSENT_VERSION)['id']
         with server.tx() as db:
             db.execute('update post set expires=0 where id=?',(post,))
         scheduler_dsn=self.dsn.replace('crew_test@','crew_scheduler@')

@@ -15,6 +15,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import androidx.core.net.toUri
@@ -38,7 +40,7 @@ fun Toggle(label: String, on: Boolean, change: (Boolean) -> Unit) {
         Switch(
             on,
             null,
-            colors = SwitchDefaults.colors(checkedTrackColor = Lime, checkedThumbColor = OnLime),
+            colors = SwitchDefaults.colors(checkedTrackColor = Accent, checkedThumbColor = MaterialTheme.colorScheme.onPrimary),
         )
     }
 }
@@ -48,7 +50,7 @@ fun Steps(label: String, number: Int, limits: IntRange, change: (Int) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
         IconButton({ change(number - 1) }, enabled = number > limits.first) {
-            Text("−", fontSize = 22.sp)
+            Text("−", fontSize = 22.sp, modifier = Modifier.semantics { contentDescription = "Verringern" })
         }
         Text(number.toString(), fontWeight = FontWeight.Bold)
         IconButton({ change(number + 1) }, enabled = number < limits.last) {
@@ -212,6 +214,9 @@ fun Settings(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit, close: 
                         }
                         val onlineCoach by vm.onlineCoachEnabled.collectAsState()
                         Label("Coach")
+                        DeviceCoachSettings(vm::pauseAllCloudCoaches)
+                        val betaCoach by vm.cloudCoachSelected.collectAsState()
+                        if (onlineCoachConfigured) CloudCoachBetaSettings(vm.cloudCoachBeta, betaCoach, vm::setCloudCoachSelected)
                         if (onlineCoachConfigured) {
                             val fingerprint by vm.coachFingerprint.collectAsState()
                             val busy by vm.coachAccessBusy.collectAsState()
@@ -352,7 +357,7 @@ fun Settings(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit, close: 
                                 "Alle Trainings, Ziele, Messwerte, Notizen und Einstellungen endgültig löschen?",
                             ) {
                                 vm.runAction(close) {
-                                    vm.forgetCoachAccess()
+                                    vm.resetAllCoachData()
                                     restore(Snapshot(exercises = catalog))
                                 }
                             }

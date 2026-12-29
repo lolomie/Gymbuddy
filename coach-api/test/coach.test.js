@@ -4,7 +4,7 @@ const { createHash } = require('node:crypto');
 const { createHandler, authorized, validAnswer } = require('../api/coach');
 const token = 'gym_owner_' + 'X'.repeat(43);
 const fingerprint = createHash('sha256').update(token).digest('hex');
-const env = { COACH_OWNER_TOKEN_SHA256: fingerprint, COACH_CLOUD_TEST_ENABLED: 'true',
+const env = { COACH_OWNER_TOKEN_SHA256: fingerprint, COACH_CLOUD_TEST_ENABLED: 'true', COACH_GEMINI_FREE_CONFIRMED: 'true',
     AI_BASE_URL: 'https://generativelanguage.googleapis.com/v1beta/openai', AI_MODEL: 'gemini-fixture', AI_API_KEY: 'test-only' };
 const facts = { efforts: [{exercise: 'Bankdrücken', sets:[{loadKg:60, reps:8}]}],
     repetitionsDelta: null, painStop: false, truncated: false };

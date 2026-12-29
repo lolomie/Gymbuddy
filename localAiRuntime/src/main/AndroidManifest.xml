@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <service android:name="de.gymos.deviceai.LocalAiService"
+            android:exported="false" android:process=":localai" />
+    </application>
+</manifest>

@@ -1,5 +1,6 @@
-// Owner-only developer test. Provider credentials and the enrolled fingerprint stay server-side.
+// Private owner developer mode and invite-gated Cloudflare beta. All credentials stay server-side.
 const { createHash, timingSafeEqual } = require('node:crypto');
+const { createBetaHandler } = require('../lib/beta');
 
 const TOKEN = /^gym_owner_[A-Za-z0-9_-]{43}$/;
 const HEX = /^[0-9a-f]{64}$/;
@@ -61,17 +62,19 @@ function validAnswer(answer, facts) {
 
 const fail = (res, code, error) => res.status(code).json({ error });
 
-function createHandler(env = process.env, provider = global.fetch) {
+function createHandler(env = process.env, provider = global.fetch, betaStore = null) {
+    const beta = createBetaHandler(env,provider,betaStore);
     return async function handler(req, res) {
         res.setHeader('Cache-Control', 'no-store');
         if (req.method !== 'POST') {
             res.setHeader('Allow', 'POST');
             return fail(res, 405, 'method_not_allowed');
         }
-        if (!authorized(req.headers.authorization, env.COACH_OWNER_TOKEN_SHA256)) {
+        const body = parseBody(req.body);
+        if (isObject(body) && body.mode === 'beta') return beta(body,req,res);
+        if (!authorized(req.headers?.authorization, env.COACH_OWNER_TOKEN_SHA256)) {
             return fail(res, 401, 'unauthorized');
         }
-        const body = parseBody(req.body);
         // No provider invocation, including during enrolment.
         if (keys(body, ['verify']) && body.verify === true) {
             return env.COACH_CLOUD_TEST_ENABLED === 'true'
@@ -82,7 +85,7 @@ function createHandler(env = process.env, provider = global.fetch) {
         if (env.COACH_CLOUD_TEST_ENABLED !== 'true') return fail(res, 503, 'test_disabled');
         const base = (env.AI_BASE_URL || '').replace(/\/+$/, '');
         const apiKey = env.Gemini_API_Key_3 || env.AI_API_KEY;
-        if (base !== BASE || !apiKey || !/^gemini-[a-zA-Z0-9.-]+$/.test(env.AI_MODEL || '')) {
+        if (env.COACH_GEMINI_FREE_CONFIRMED !== 'true' || base !== BASE || !apiKey || !/^gemini-[a-zA-Z0-9.-]+$/.test(env.AI_MODEL || '')) {
             return fail(res, 503, 'provider_not_configured');
         }
         const style = STYLES.has(body.style) ? body.style : 'Strategist';

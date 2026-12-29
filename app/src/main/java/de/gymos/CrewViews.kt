@@ -17,9 +17,13 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -36,6 +40,7 @@ internal fun CrewAccess(a: Analysis, vm: GymViewModel) {
     if (open) CrewPanel(a, vm) { vm.showCrew.value = false }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
     val client = vm.crew
@@ -44,11 +49,18 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
     var name by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var target by remember { mutableStateOf<JSONObject?>(null) }
+    var audienceOpen by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf("Momente") }
     var plan by remember { mutableStateOf<String?>(null) }
     var tick by remember { mutableLongStateOf(Instant.now().epochSecond) }
     DisposableEffect(Unit) { onDispose { client.clearPhoto() } }
     LaunchedEffect(Unit) { if (state.connected) client.run("feed") }
+    LaunchedEffect(state.connected) {
+        if (!state.connected) {
+            audienceOpen = false
+            target = null
+        }
+    }
     LaunchedEffect(state.page, state.expires) {
         tick = Instant.now().epochSecond
         val deadlines =
@@ -80,7 +92,7 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
             Action("Weiter offline", close)
             return@Sheet
         }
-        Choices(listOf("Momente", "Freunde", "Inbox", "Profil"), tab) { tab = it }
+        WrappedChoices(listOf("Momente", "Freunde", "Inbox", "Profil"), tab) { tab = it }
         if (!state.mediaEnabled) Hint(CREW_MEDIA_UNAVAILABLE)
         val page = state.page
         val me = page?.optString("id")
@@ -200,40 +212,8 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
             if (tab == "Momente") {
                 if (friends.isEmpty()) Route("Freunde einladen") { tab = "Freunde" }
                 else {
-                    Label("Teilen mit")
-                    friends.forEach { f ->
-                        Route(f.getString("name")) {
-                            target =
-                                JSONObject()
-                                    .put("name", f.getString("name"))
-                                    .put("other", f.getString("id"))
-                        }
-                    }
-                    page?.list("teams")?.forEach { t ->
-                        val recipients =
-                            t.list("members").filter { m ->
-                                friends.any { it.getString("id") == m.getString("id") }
-                            }
-                        if (recipients.isNotEmpty())
-                            Route(
-                                t.getString("name"),
-                                recipients.joinToString { it.getString("name") },
-                            ) {
-                                target =
-                                    JSONObject()
-                                        .put(
-                                            "name",
-                                            recipients.joinToString { it.getString("name") },
-                                        )
-                                        .put("team", t.getString("id"))
-                                        .put(
-                                            "audience",
-                                            org.json.JSONArray(
-                                                recipients.map { it.getString("id") }
-                                            ),
-                                        )
-                            }
-                    }
+                    Primary("Moment teilen", !state.busy) { audienceOpen = true }
+                    Hint("Nur mit ausgewählten Freunden oder Gruppenmitgliedern.")
                 }
                 page?.optJSONObject("week")?.let { week ->
                     if (week.optInt("total") > 0 && tick < week.optLong("until")) {
@@ -267,8 +247,17 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
                             ((tick - p.getLong("created")) / 60).coerceAtLeast(0) +
                             " Min."
                     )
-                    if (kind == "snap" && state.mediaEnabled)
-                        Action("Foto ansehen") { act("media") }
+                    if (kind == "snap" && state.mediaEnabled) {
+                        // Photo-first, but the bytes are retrieved only when the member taps.
+                        Surface(color = Raised, shape = rounded) {
+                            Column(Modifier.fillMaxWidth().padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(grid)) {
+                                Heading("Foto-Moment", 20)
+                                Hint("Privat geteilt · Öffnen lädt das Foto")
+                                Action("Foto ansehen") { act("media") }
+                            }
+                        }
+                    }
                     if (kind == "plan")
                         Route("Plan ansehen", JSONObject(body).getString("name")) { plan = body }
                     else if (body.isNotBlank()) Heading(body, 18)
@@ -282,11 +271,13 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
                     }
                     if (own) Confirm("Löschen", "Beitrag für alle löschen?") { act("delete") }
                     else {
-                        Row {
-                            listOf("🔥", "💪").forEach { x ->
-                                TextButton({ act("react", x) }) { Text(x) }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf("🔥" to "Stark", "💪" to "Weiter so").forEach { (emoji, label) ->
+                                TextButton({ act("react", emoji) }, Modifier.heightIn(min = 48.dp)) {
+                                    Text("$emoji $label")
+                                }
                             }
-                            TextButton({ act("seen") }) {
+                            TextButton({ act("seen") }, Modifier.heightIn(min = 48.dp)) {
                                 Text(
                                     if (p.list("feedback").firstOrNull()?.optInt("seen") == 1)
                                         "Gelesen ✓"
@@ -301,7 +292,11 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
                                 "plan" -> listOf("Abgelehnt")
                                 else -> emptyList()
                             }
-                        actions.forEach { x -> TextButton({ act("reply", x) }) { Text(x) } }
+                        if (actions.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            actions.forEach { x ->
+                                TextButton({ act("reply", x) }, Modifier.heightIn(min = 48.dp)) { Text(x) }
+                            }
+                        }
                         if (kind == "date") {
                             Hint("Öffnet einen Kalenderentwurf. Prüfe, ob der Termin bereits gespeichert ist.")
                             Action("Im Kalender öffnen") {
@@ -331,6 +326,12 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
         }
         if (!state.busy && tab != "Profil") Action("Aktualisieren") { client.run("feed") }
     }
+    if (audienceOpen && state.connected) {
+        AudiencePicker(state.page, { audienceOpen = false }) { audience ->
+            target = audience
+            audienceOpen = false
+        }
+    }
     target?.let { audience -> Composer(a, audience, client, vm) { target = null } }
     plan?.let { raw -> ImportSheet(a.data, vm, raw) { plan = null } }
     state.picture
@@ -343,11 +344,65 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
 }
 
 @Composable
+private fun AudiencePicker(page: JSONObject?, close: () -> Unit, select: (JSONObject) -> Unit) {
+    val friends = page?.list("friends").orEmpty()
+    Sheet("Mit wem teilen?", close) {
+        Heading("Dein privater Kreis", 25)
+        Hint("Nur die gewählten Personen erhalten den Moment. Kein öffentlicher Beitrag.")
+        if (friends.isEmpty()) Hint("Noch keine Freunde. Lade zuerst jemanden ein.")
+        friends.forEach { friend ->
+            Route(friend.getString("name"), "Direkt teilen") {
+                select(JSONObject().put("name", friend.getString("name"))
+                    .put("other", friend.getString("id")))
+            }
+        }
+        page?.list("teams")?.forEach { team ->
+            val recipients = team.list("members").filter { member ->
+                friends.any { it.getString("id") == member.getString("id") }
+            }
+            if (recipients.isNotEmpty()) {
+                Route(team.getString("name"), recipients.joinToString { it.getString("name") }) {
+                    select(JSONObject().put("name", recipients.joinToString { it.getString("name") })
+                        .put("team", team.getString("id"))
+                        .put("audience", org.json.JSONArray(recipients.map { it.getString("id") })))
+                }
+            }
+        }
+    }
+}
+
+internal fun crewDefaultMoment(mediaEnabled: Boolean): String = if (mediaEnabled) "Foto" else "Ziel"
+
+internal fun crewPhotoConsent(
+    kind: String,
+    mediaEnabled: Boolean,
+    acknowledged: Boolean,
+    imagePresent: Boolean,
+): String? = if (kind == "Foto" && mediaEnabled && acknowledged && imagePresent) "crew-photo-v1" else null
+
+internal fun crewMomentReady(
+    kind: String,
+    mediaEnabled: Boolean,
+    photoAcknowledged: Boolean,
+    imagePresent: Boolean,
+    body: String,
+    busy: Boolean,
+): Boolean = !busy && if (kind == "Foto") {
+    crewPhotoConsent(kind, mediaEnabled, photoAcknowledged, imagePresent) != null
+} else {
+    body.isNotBlank() && (body.length <= 300 || kind == "Plan")
+}
+
+private const val CREW_PHOTO_DISCLOSURE =
+    "Nur ausgewählte Mitglieder, höchstens 24 h abrufbar. Die Serverlöschung kann bei einer Pause verzögert sein. Backups und Empfänger-Kopien können länger bestehen. Keine sensiblen Fotos. Fremde Personen nur mit Einwilligung."
+
+@Composable
 private fun Composer(a: Analysis, to: JSONObject, client: CrewClient, vm: GymViewModel, close: () -> Unit) {
     val c = LocalContext.current
     val scope = rememberCoroutineScope()
     val state by client.state.collectAsState()
-    var kind by remember { mutableStateOf(if (state.mediaEnabled) "Foto" else "Status") }
+    var kind by remember { mutableStateOf(crewDefaultMoment(state.mediaEnabled)) }
+    var photoAcknowledged by remember { mutableStateOf(false) }
     var image by remember { mutableStateOf("") }
     var caption by remember { mutableStateOf("") }
     var selection by remember(kind) { mutableStateOf("") }
@@ -367,12 +422,14 @@ private fun Composer(a: Analysis, to: JSONObject, client: CrewClient, vm: GymVie
             photoJob?.cancel()
             image = ""
             caption = ""
+            photoAcknowledged = false
             decoding = false
             temp.delete()
-            if (kind == "Foto") kind = "Status"
+            if (kind == "Foto") kind = crewDefaultMoment(false)
         }
     }
     fun prepare(uri: Uri) {
+        photoAcknowledged = false
         // Activity result callbacks can run after a session or capability changed.
         if (!client.state.value.mediaEnabled) {
             temp.delete()
@@ -414,17 +471,22 @@ private fun Composer(a: Analysis, to: JSONObject, client: CrewClient, vm: GymVie
             "Termin" to "date",
         ).filterKeys { state.mediaEnabled || it != "Foto" }
     Sheet("Gym-Moment", close) {
-        Label("An " + to.getString("name"))
+        Panel {
+            Label("Empfänger · privat")
+            Heading(to.getString("name"), 20)
+            Hint("Nur ausgewählte Personen erhalten diesen Moment.")
+        }
         if (!state.mediaEnabled) Hint(CREW_MEDIA_UNAVAILABLE)
-        Choices(modes.keys.toList(), kind) { kind = it }
+        WrappedChoices(modes.keys.toList(), kind) { next ->
+            if (kind != next) photoAcknowledged = false
+            kind = next
+        }
         var body = selection
         when (kind) {
             "Foto" -> if (!state.mediaEnabled) {
                 body = ""
             } else {
-                Hint(
-                    "Keine fremden Personen ohne Zustimmung. Bis zu 24 Stunden sichtbar. Empfänger können Kopien erstellen."
-                )
+                Hint(CREW_PHOTO_DISCLOSURE)
                 if (decoding) LinearProgressIndicator()
                 if (image.isNotBlank()) {
                     val bitmap =
@@ -441,6 +503,7 @@ private fun Composer(a: Analysis, to: JSONObject, client: CrewClient, vm: GymVie
                 if (!decoding && !state.busy) {
                     Action(if (image.isBlank()) "Kamera öffnen" else "Neu aufnehmen") {
                         if (!client.state.value.mediaEnabled || client.state.value.busy) return@Action
+                        photoAcknowledged = false
                         runCatching {
                                 temp.parentFile!!.mkdirs()
                                 camera.launch(FileProvider.getUriForFile(c, "de.gymos.files", temp))
@@ -449,10 +512,26 @@ private fun Composer(a: Analysis, to: JSONObject, client: CrewClient, vm: GymVie
                     }
                     Action("Aus Fotos wählen") {
                         if (!client.state.value.mediaEnabled || client.state.value.busy) return@Action
+                        photoAcknowledged = false
                         pick.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
                     }
                 }
                 Field("Bildunterschrift", caption) { caption = it.take(140) }
+                if (image.isNotBlank() && !decoding) {
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+                            value = photoAcknowledged,
+                            role = Role.Checkbox,
+                            onValueChange = { photoAcknowledged = it },
+                        ),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(photoAcknowledged, onCheckedChange = null)
+                        Spacer(Modifier.width(grid))
+                        Text("Hinweise gelesen und erforderliche Einwilligung eingeholt.",
+                            Modifier.weight(1f), fontWeight = FontWeight.Medium)
+                    }
+                }
                 body = caption
             }
             "Status" -> {
@@ -463,7 +542,7 @@ private fun Composer(a: Analysis, to: JSONObject, client: CrewClient, vm: GymVie
                 }
                 if (choices.isEmpty())
                     Hint("Heute gibt es keine aktive oder abgeschlossene Einheit.")
-                else Choices(choices, selection) { selection = it }
+                else WrappedChoices(choices, selection) { selection = it }
                 Hint("Status für höchstens zwei Stunden.")
             }
             "Ziel" ->
@@ -474,7 +553,7 @@ private fun Composer(a: Analysis, to: JSONObject, client: CrewClient, vm: GymVie
                         else -> "Noch offen"
                     }
             "Mission" ->
-                Choices(listOf("Gemeinsames Wochenziel", "Zwei Wochen Routine"), selection) {
+                WrappedChoices(listOf("Gemeinsames Wochenziel", "Zwei Wochen Routine"), selection) {
                     selection = it
                 }
             "Termin" -> {
@@ -564,42 +643,47 @@ private fun Composer(a: Analysis, to: JSONObject, client: CrewClient, vm: GymVie
                     Image(bitmap.asImageBitmap(), "Bildkarte mit ausgewählten Angaben",
                         Modifier.fillMaxWidth().heightIn(max = 360.dp))
                     Hint("Außerhalb von CREW teilen. Andere Apps können das Bild behalten; es gibt keine Ablauf- oder Rückholgarantie.")
-                    Primary("Bild extern teilen", !sharing) {
-                        sharing = true
-                        scope.launch {
-                            try {
-                                val uri = withContext(Dispatchers.IO) {
-                                    val dir = File(c.cacheDir, "sharing").apply { mkdirs() }
-                                    dir.listFiles()?.filter {
-                                        it.name.startsWith("crew-card-") &&
-                                            System.currentTimeMillis() - it.lastModified() > 86400000
-                                    }?.forEach { it.delete() }
-                                    val file = File(dir, "crew-card-${uid()}.png")
-                                    try {
-                                        file.outputStream().use {
-                                            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+                    OutlinedButton(
+                        onClick = {
+                            sharing = true
+                            scope.launch {
+                                try {
+                                    val uri = withContext(Dispatchers.IO) {
+                                        val dir = File(c.cacheDir, "sharing").apply { mkdirs() }
+                                        dir.listFiles()?.filter {
+                                            it.name.startsWith("crew-card-") &&
+                                                System.currentTimeMillis() - it.lastModified() > 86400000
+                                        }?.forEach { it.delete() }
+                                        val file = File(dir, "crew-card-${uid()}.png")
+                                        try {
+                                            file.outputStream().use {
+                                                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+                                            }
+                                            FileProvider.getUriForFile(c, "de.gymos.files", file)
+                                        } catch (e: Exception) {
+                                            file.delete()
+                                            throw e
                                         }
-                                        FileProvider.getUriForFile(c, "de.gymos.files", file)
-                                    } catch (e: Exception) {
-                                        file.delete()
-                                        throw e
                                     }
+                                    c.launchExternal(Intent.createChooser(
+                                        Intent(Intent.ACTION_SEND).setType("image/png")
+                                            .putExtra(Intent.EXTRA_STREAM, uri)
+                                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                                        "Karte teilen"), vm)
+                                    card = null
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    error = "Bildkarte konnte nicht geteilt werden."
+                                } finally {
+                                    sharing = false
                                 }
-                                c.launchExternal(Intent.createChooser(
-                                    Intent(Intent.ACTION_SEND).setType("image/png")
-                                        .putExtra(Intent.EXTRA_STREAM, uri)
-                                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-                                    "Karte teilen"), vm)
-                                card = null
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Exception) {
-                                error = "Bildkarte konnte nicht geteilt werden."
-                            } finally {
-                                sharing = false
                             }
-                        }
-                    }
+                        },
+                        enabled = !sharing,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        shape = rounded,
+                    ) { Text("Bild extern teilen", fontWeight = FontWeight.SemiBold) }
                     Action("Vorschau schließen") { card = null }
                 }
             }
@@ -608,18 +692,22 @@ private fun Composer(a: Analysis, to: JSONObject, client: CrewClient, vm: GymVie
         val id = remember(kind, body, image) { uid() }
         if (kind != "Foto" && body.length > 300 && kind != "Plan") Hint("Wähle weniger Angaben.")
         Primary(
-            "Bewusst senden",
-            !state.busy &&
-                !decoding &&
-                (if (kind == "Foto") state.mediaEnabled && image.isNotBlank()
-                else body.isNotBlank() && (body.length <= 300 || kind == "Plan")),
+            "Moment privat teilen",
+            crewMomentReady(kind, state.mediaEnabled, photoAcknowledged, image.isNotBlank(), body,
+                state.busy || !state.connected || decoding || sharing),
         ) {
-            if (kind == "Foto" && !client.state.value.mediaEnabled) return@Primary
+            val latest = client.state.value
+            if (!crewMomentReady(kind, latest.mediaEnabled, photoAcknowledged, image.isNotBlank(), body,
+                    latest.busy || !latest.connected || decoding || sharing)) return@Primary
             val mode = modes[kind] ?: return@Primary
             val req = JSONObject(to.toString()).put("kind", mode).put("request", id)
             req.remove("name")
             req.put("body", if (kind == "Plan") JSONObject(body) else body)
-            if (kind == "Foto") req.put("image", image)
+            if (kind == "Foto") {
+                val consent = crewPhotoConsent(kind, latest.mediaEnabled, photoAcknowledged, image.isNotBlank())
+                    ?: return@Primary
+                req.put("image", image).put("mediaConsent", consent)
+            }
             client.run("publish", req) { close() }
         }
     }

@@ -10,6 +10,7 @@ plugins {
     id("com.google.dagger.hilt.android")
 }
 
+val withLocalAi = providers.gradleProperty("localAiRuntime").orNull == "true"
 val crewUrl = providers.gradleProperty("crewUrl").orNull.orEmpty()
 require(crewUrl.isEmpty() || crewUrl.matches(Regex("https://[a-zA-Z0-9.-]+(:[0-9]+)?/v1")))
 val withPush = providers.gradleProperty("crewPush").orNull=="true"
@@ -62,9 +63,10 @@ android {
     compileSdk = 36
     defaultConfig {
         applicationId = "de.gymos"
+        buildConfigField("boolean", "LOCAL_AI_RUNTIME", withLocalAi.toString())
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
+        versionCode = 11
         versionName = "5.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -80,6 +82,7 @@ kotlin { jvmToolchain(17) }
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 
 dependencies {
+    if (withLocalAi) runtimeOnly(project(":localAiRuntime"))
     if (withPush) debugImplementation("com.google.firebase:firebase-messaging:24.1.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     val bom = platform("androidx.compose:compose-bom:2025.05.01")
