@@ -1,0 +1,74 @@
+name: GYM.OS v22 Cardio Coach combined validation
+on:
+  push:
+    branches: [v22-cardio-coach-combined-validation-20261229]
+permissions:
+  contents: read
+jobs:
+  android:
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [crew-local-ai]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: |
+            21
+            17
+      - uses: android-actions/setup-android@v4.0.4
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: 'false'
+      - name: Validate standard or optional local AI plus CREW (no model, no secrets)
+        env:
+          BUILD: ${{ matrix.build }}
+        run: |
+          set -euo pipefail
+          flags=()
+          if [ "$BUILD" = crew-local-ai ]; then
+            flags+=("-PlocalAiRuntime=true" "-PcrewUrl=https://gym-os-crew.vercel.app/v1" "-PappearancePreview=true")
+          fi
+          ./gradlew --no-daemon "${flags[@]}" testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$apk" | tee "$RUNNER_TEMP/permissions.txt"
+          if [ "$BUILD" = offline ]; then
+            ! grep -F 'android.permission.INTERNET' "$RUNNER_TEMP/permissions.txt"
+          else
+            grep -F 'android.permission.INTERNET' "$RUNNER_TEMP/permissions.txt"
+            "$ANDROID_HOME/build-tools/35.0.0/aapt" dump xmltree "$apk" AndroidManifest.xml | grep -F ':localai'
+          fi
+      # Validation-only debug APK. Do not upload or distribute.
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: cd coach-api && npm ci --ignore-scripts && npm test
+      - run: |
+          python tools/check_migrations.py
+          python tools/check_voice.py
+          python tools/check_content.py
+          python tools/check_contrast.py
+      - run: |
+          cd crew
+          pip install -r requirements.txt pgserver==0.1.4
+          python -m unittest -v test_server.py
+          python -m unittest -v postgres_test.py
+          python smoke.py
+          python ../coach-api/db/postgres_test.py
