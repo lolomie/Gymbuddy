@@ -92,11 +92,14 @@ internal fun CrewScreen(a: Analysis, vm: GymViewModel, client: CrewClient = vm.c
                 }
             } else if (state.usernameAccounts) {
                 Hint("Zum Schutz vor Missbrauch wird bei diesen Anfragen ein kurzlebiger, pseudonymer IP-Prüfwert gespeichert (läuft nach höchstens 30 Minuten ab; wird regelmäßig gelöscht). Dein Training bleibt lokal.")
+                Hint(if (state.registrationEnabled) "Konto erstellen: Benutzername, Anzeigename und Passwort. Du brauchst keinen Einladungscode." else "Neue Konten sind derzeit pausiert. Bestehende Konten können sich anmelden.")
                 WrappedChoices(listOf("Anmelden", "Konto erstellen", "Zugang wiederherstellen"), authMode) {
-                    authMode = it; password = ""; recoveryInput = ""
+                    authMode = it; password = ""; recoveryInput = ""; advancedBeta = false; code = ""; name = ""
                 }
                 if (authMode == "Konto erstellen" && !state.registrationEnabled) {
-                    Hint("Die Anmeldung neuer Konten ist momentan geschlossen.")
+                    Heading("Kontoerstellung pausiert", 18)
+                    Hint("Sobald neue Konten wieder freigegeben sind, kannst du hier ohne Einladungscode starten.")
+                    if (!state.busy) Action("Registrierung erneut prüfen") { client.open(checkCapabilities = true) }
                 } else {
                     Field("Benutzername", username) { username = it.trim().lowercase(java.util.Locale.ROOT).take(24) }
                     if (authMode == "Konto erstellen") {
@@ -125,9 +128,12 @@ internal fun CrewScreen(a: Analysis, vm: GymViewModel, client: CrewClient = vm.c
                 Action("Verfügbarkeit erneut prüfen") { client.open(checkCapabilities = true) }
             }
             if (!state.busy && !state.localSession) {
-                TextButton({ advancedBeta = !advancedBeta }) { Text(if (advancedBeta) "Testzugang ausblenden" else "Bestehender Beta-Testzugang") }
+                TextButton({
+                    advancedBeta = !advancedBeta
+                    code = ""; name = ""
+                }) { Text(if (advancedBeta) "Alten Testzugang ausblenden" else "Alter Testzugang (optional)") }
                 if (advancedBeta) {
-                    Hint("Nur für bereits freigeschaltete Tester mit einem vorhandenen Zugangscode.")
+                    Hint("Nur für Personen mit einem alten Testcode. Das ist keine Registrierung und schaltet die Kontoerstellung nicht frei.")
                     Field("Anzeigename", name) { name = it.take(32) }
                     CrewSecretField("Einmaliger Testzugangscode", code) { code = it.trim() }
                     Primary("Testzugang verwenden", code.isNotBlank() && name.isNotBlank()) {

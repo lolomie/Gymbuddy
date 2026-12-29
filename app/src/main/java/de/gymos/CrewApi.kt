@@ -215,8 +215,13 @@ internal class CrewClient(
         }
     }
 
-    private suspend fun failed(e: Exception) {
+    private suspend fun failed(e: Exception, op: String? = null) {
         val status = (e as? CrewFailure)?.status
+        if (op == "register" && status == 503 && session == null && !mutable.value.localSession) {
+            val caps = (mutable.value.capabilities?.let { JSONObject(it.toString()) } ?: JSONObject()).put("registrationEnabled", false)
+            mutable.update { it.copy(capabilities = caps, error = "Kontoerstellung derzeit nicht verfügbar. Bitte prüfe die Freigabe erneut.") }
+            return
+        }
         if (status == 401 && session == null && !mutable.value.localSession) {
             mutable.update { it.copy(error = "Anmeldedaten ungültig.") }
             return
@@ -341,7 +346,7 @@ internal class CrewClient(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (work == generation) failed(e)
+                if (work == generation) failed(e, op)
             } finally {
                 if (work == generation) mutable.update { it.copy(busy = false) }
             }

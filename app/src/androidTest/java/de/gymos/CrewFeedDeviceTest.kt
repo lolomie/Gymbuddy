@@ -88,4 +88,67 @@ class CrewFeedDeviceTest {
             db.close()
         }
     }
+
+    @Test fun registrationAvailabilityAndLegacyCodeAreClearlySeparated() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(ctx, GymDatabase::class.java).build()
+        val store = Store(db, ctx)
+        val holder = ViewModelStore()
+        val calls = AtomicInteger()
+        val enabled = java.util.concurrent.atomic.AtomicBoolean(false)
+        lateinit var vm: GymViewModel
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val factory = object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST") override fun <T : ViewModel> create(modelClass: Class<T>): T = GymViewModel(store) as T
+            }
+            vm = ViewModelProvider(holder, factory)[GymViewModel::class.java]
+        }
+        try {
+            compose.setContent {
+                val scope = rememberCoroutineScope()
+                val fake = remember {
+                    CrewClient(scope) { req ->
+                        check(req.getString("op") == "capabilities")
+                        calls.incrementAndGet()
+                        JSONObject().put("usernameAccounts", true).put("registrationEnabled", enabled.get()).put("mediaEnabled", false)
+                    }
+                }
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
+                    GymTheme(false) {
+                        Column(Modifier.width(320.dp).verticalScroll(rememberScrollState())) {
+                            CrewScreen(Analysis(Snapshot(), LocalDate.now(store.clock), store.clock.zone), vm, fake) {}
+                        }
+                    }
+                }
+            }
+            val closed = "Neue Konten sind derzeit pausiert. Bestehende Konten können sich anmelden."
+            val open = "Konto erstellen: Benutzername, Anzeigename und Passwort. Du brauchst keinen Einladungscode."
+            compose.waitUntil(30_000) { compose.onAllNodesWithText(closed).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Einmaliger Testzugangscode").assertDoesNotExist()
+            compose.onNodeWithText("Konto erstellen").performScrollTo().performClick()
+            compose.onNodeWithText("Kontoerstellung pausiert").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Registrierung erneut prüfen").assertExists()
+            compose.onNodeWithText("Passwort").assertDoesNotExist()
+            compose.onNodeWithText("Alter Testzugang (optional)").performScrollTo().performClick()
+            compose.onNodeWithText("Einmaliger Testzugangscode").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Nur für Personen mit einem alten Testcode. Das ist keine Registrierung und schaltet die Kontoerstellung nicht frei.").assertExists()
+            compose.onNodeWithText("Anmelden").performScrollTo().performClick()
+            compose.onNodeWithText("Einmaliger Testzugangscode").assertDoesNotExist()
+            compose.onNodeWithText("Konto erstellen").performScrollTo().performClick()
+            enabled.set(true)
+            compose.onNodeWithText("Registrierung erneut prüfen").performScrollTo().performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(open).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Benutzername").assertExists()
+            compose.onNodeWithText("Anzeigename").assertExists()
+            compose.onNodeWithText("Passwort").assertExists()
+            compose.onNodeWithText("Einmaliger Testzugangscode").assertDoesNotExist()
+            compose.onNodeWithText("Zugang wiederherstellen").performScrollTo().performClick()
+            compose.onNodeWithText("Wiederherstellungscode").assertExists()
+            assertEquals(2, calls.get())
+        } finally {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { holder.clear() }
+            db.close()
+        }
+    }
 }

@@ -54,4 +54,32 @@ class CrewUsernameDeviceTest {
         assertEquals(listOf("capabilities", "capabilities", "register", "feed", "feed"), operations)
         assertTrue(client.recoveryCode.value.isEmpty())
     }
+
+    @Test fun expiredOrUnavailableRegistrationDisablesStaleCapabilityWithoutRetry() = runBlocking {
+        val operations = mutableListOf<String>()
+        var enabled = true
+        val client = CrewClient(this, nowMillis = { 1_800_000_000_000L }) { payload ->
+            val op = payload.getString("op")
+            operations.add(op)
+            when (op) {
+                "capabilities" -> JSONObject().put("usernameAccounts", true).put("registrationEnabled", enabled)
+                "register" -> throw CrewFailure(503)
+                else -> error("Unexpected operation")
+            }
+        }
+        suspend fun done() = withTimeout(3_000) { client.state.first { !it.busy } }
+        client.open(checkCapabilities = true); assertTrue(done().registrationEnabled)
+        client.run("register", JSONObject().put("username", "synthetic").put("password", "a".repeat(14)))
+        val unavailable = done()
+        assertTrue(unavailable.usernameAccounts)
+        assertFalse(unavailable.registrationEnabled)
+        assertTrue(unavailable.error.contains("Kontoerstellung derzeit nicht verfügbar"))
+        assertEquals(listOf("capabilities", "register"), operations)
+        client.run("register", JSONObject().put("username", "synthetic").put("password", "a".repeat(14)))
+        assertEquals(listOf("capabilities", "register"), operations)
+        enabled = false
+        client.open(checkCapabilities = true)
+        assertFalse(done().registrationEnabled)
+        assertEquals(listOf("capabilities", "register", "capabilities"), operations)
+    }
 }
