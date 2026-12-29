@@ -76,7 +76,7 @@ jobs:
           import fs from "node:fs";
           import os from "node:os";
           import path from "node:path";
-          import {Miniflare} from "miniflare";
+          import {Miniflare,convertV4MiniflareOptions} from "miniflare";
           assert.deepEqual(Object.keys(os.networkInterfaces()),["lo"]);
           assert.notEqual(fs.readlinkSync("/proc/self/ns/net"),process.argv[2]);
           const DAY=86400000;
@@ -86,12 +86,12 @@ jobs:
             modulesRules:[{type:"ESModule",include:["**/*.mjs"]}],
             compatibilityDate:"2026-12-17",host:"127.0.0.1",port:0,cf:false,
             durableObjects:{COACH_QUOTA:{className:"CoachQuota",useSQLite:true},ROLLBACK:{className:"RollbackProbe",useSQLite:true}},
-            durableObjectsPersist:path.resolve("persist"),
+            resourcePersistencePath:path.resolve("persist"),telemetry:{enabled:false},logRequests:false,
             bindings:{LOCAL_TEST_ONLY:"true",PUBLIC_COACH_ENABLED:"true",PUBLIC_FREE_CONFIRMED:"true"}
           };
           const hash=n=>n.toString(16).padStart(64,"0");
           let mf;
-          async function start(){mf=new Miniflare(opts);await mf.ready;}
+          async function start(){mf=new Miniflare(convertV4MiniflareOptions(opts));await mf.ready;}
           async function call(scope,method,...args){
             const r=await mf.dispatchFetch("http://localhost/__local_qa",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({scope,method,args})});
             assert.equal(r.status,200,"RPC "+method+" HTTP "+r.status+" "+(r.status!==200?await r.text():""));
