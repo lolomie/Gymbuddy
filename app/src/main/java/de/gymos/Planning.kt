@@ -9,6 +9,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
@@ -19,14 +20,35 @@ import androidx.compose.ui.unit.*
 import kotlin.math.roundToInt
 
 @Composable
+internal fun TrainingDisclosure(title: String, detail: String? = null, expanded: Boolean, change: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth()
+            .clickable(onClickLabel = if (expanded) "Schließen" else "Öffnen") { change(!expanded) }
+            .heightIn(min = 56.dp)
+            .semantics { stateDescription = if (expanded) "Geöffnet" else "Geschlossen" }
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.Bold)
+            detail?.let { Hint(it) }
+        }
+        Text(if (expanded) "−" else "+", color = Accent, fontSize = 24.sp)
+    }
+}
+
+@Composable
 fun Plans(stats: Analysis, vm: GymViewModel) {
     val data = stats.data
     var edit by remember { mutableStateOf<PlanDraft?>(null) }
     var catalogOpen by remember { mutableStateOf(false) }
+    var generatorOpen by remember { mutableStateOf(false) }
     Title("Training")
     data.plans.firstOrNull { it.enabled != false }?.let { Hint(it.name) }
     var manage by remember { mutableStateOf(false) }
     var prep by remember { mutableStateOf(false) }
+    var moreDays by rememberSaveable { mutableStateOf(false) }
+    var expandedPlan by rememberSaveable { mutableStateOf<String?>(null) }
     var sharing by remember { mutableStateOf<WorkoutPlan?>(null) }
     sharing?.let { plan ->
         Sheet("Plan teilen", { sharing = null }) {
@@ -37,65 +59,59 @@ fun Plans(stats: Analysis, vm: GymViewModel) {
             else Hint("Bitte Namen, doppelte Übungen und die Grenzen des Austauschformats prüfen.")
         }
     }
-    if (data.plans.isEmpty()) {
-        Image(
-            androidx.compose.ui.res.painterResource(R.drawable.training),
-            null,
-            modifier = Modifier.fillMaxWidth().aspectRatio(3f).clip(coachShape),
-            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-        )
-    }
-    stats.next?.second?.let { day ->
+    val nextDay = stats.next?.second
+    if (nextDay != null) {
         Panel {
-            Label(weekdays[day.weekday - 1] + " · Nächster Termin")
-            Heading(day.name, 26)
-            val items = data.targetsOf(day.id)
+            Label(weekdays[nextDay.weekday - 1] + " · Nächster Termin")
+            Heading(nextDay.name, 26)
+            val items = data.targetsOf(nextDay.id)
             Hint("${items.size} Übungen · ca. ${items.sumOf{it.goal.minutes()}} Min.")
-            Primary("Training starten") { vm.runAction { start(day) } }
+            Primary("Training starten") { vm.runAction { start(nextDay) } }
             TextButton({ prep = true }) { Text("Check-in · Heute weniger Zeit?") }
         }
-        if (prep) Preparation(stats, day, vm) { prep = false }
+        if (prep) Preparation(stats, nextDay, vm) { prep = false }
+        TextButton({ vm.runAction { start() } }, Modifier.fillMaxWidth()) { Text("Freies Training starten") }
+    } else {
+        Heading("Deine nächste Einheit", 26)
+        Hint("Starte frei oder wähle einen Trainingsplan.")
+        Primary("Freies Training starten") { vm.runAction { start() } }
     }
-    data.activeDays
-        .sortedBy { it.weekday }
-        .filter { it != stats.next?.second }
-        .forEach { d ->
-            Route(
-                d.name,
-                weekdays[d.weekday - 1] + " · " + data.targetsOf(d.id).size + " Übungen",
-            ) {
-                vm.runAction { start(d) }
+    val otherDays = data.activeDays.sortedBy { it.weekday }.filter { it != nextDay }
+    if (otherDays.isNotEmpty()) {
+        TrainingDisclosure("Weitere Trainings", "${otherDays.size} Trainingstage", moreDays) { moreDays = it }
+        if (moreDays) otherDays.forEach { day ->
+            Route(day.name, weekdays[day.weekday - 1] + " · " + data.targetsOf(day.id).size + " Übungen") {
+                vm.runAction { start(day) }
             }
         }
-
-    Route("Übungsbibliothek") { catalogOpen = true }
-    Route("KI-Plan importieren", "Datei, Text oder Teilen") { vm.incoming.value = "" }
+    }
+    Label("Organisieren")
     Route("Trainingspläne", "Bearbeiten und Vorlagen") { manage = true }
-    if (stats.next == null) Primary("Freies Training starten") { vm.runAction { start() } }
-    else
-        TextButton({ vm.runAction { start() } }, Modifier.fillMaxWidth()) {
-            Text("Freies Training starten")
-        }
+    Route("Übungsbibliothek") { catalogOpen = true }
+    Route("Trainingsplan erstellen", "Geführter lokaler Planvorschlag") { generatorOpen = true }
+    Route("KI-Plan importieren", "Datei, Text oder Teilen") { vm.incoming.value = "" }
     if (manage)
         Sheet("Trainingspläne", { manage = false }) {
             data.plans.forEach { plan ->
+                val days = data.days.filter { it.plan == plan.id }.sortedBy { it.weekday }
+                val open = expandedPlan == plan.id
                 Panel {
-                    Heading(plan.name)
-                    Toggle("Im Wochenplan", plan.enabled != false) { on ->
-                        vm.runAction { plan(data.edit(plan.copy(enabled = on))) }
+                    TrainingDisclosure(plan.name, "${days.size} Tage · " +
+                        if (plan.enabled != false) "Im Wochenplan" else "Pausiert", open) {
+                        expandedPlan = if (it) plan.id else null
                     }
-                    Action("Plan exportieren") { sharing = plan }
-                    data.days
-                        .filter { it.plan == plan.id }
-                        .sortedBy { it.weekday }
-                        .forEach { day ->
+                    if (open) {
+                        Toggle("Im Wochenplan", plan.enabled != false) { on ->
+                            vm.runAction { plan(data.edit(plan.copy(enabled = on))) }
+                        }
+                        Route("Bearbeiten") { edit = data.edit(plan) }
+                        Route("Duplizieren") { edit = data.edit(plan).duplicate() }
+                        Action("Plan exportieren") { sharing = plan }
+                        days.forEach { day ->
                             Action(weekdays[day.weekday - 1] + " · " + day.name + " starten") {
                                 vm.runAction { start(day) }
                             }
                         }
-                    Row(Modifier.horizontalScroll(rememberScrollState())) {
-                        TextButton({ edit = data.edit(plan) }) { Text("Bearbeiten") }
-                        TextButton({ edit = data.edit(plan).duplicate() }) { Text("Duplizieren") }
                         Confirm("Löschen", "Plan löschen? Deine Trainings bleiben erhalten.") {
                             vm.runAction { removePlan(plan) }
                         }
@@ -115,6 +131,7 @@ fun Plans(stats: Analysis, vm: GymViewModel) {
             }
         }
     if (catalogOpen) Picker(data, vm, { catalogOpen = false }, select = null)
+    if (generatorOpen) PlanGeneratorSheet(data, vm) { generatorOpen = false }
     edit?.let { PlanEditor(it, data, vm) { edit = null } }
 }
 
@@ -142,37 +159,41 @@ fun Picker(
         }
     val favorites = data.options.starred
     var which by remember { mutableStateOf("Alle Übungen") }
+    var transientGears by remember(data.options.gears, readOnly) { mutableStateOf(data.options.gears) }
+    val selectedGears = if (readOnly) transientGears else data.options.gears
     Sheet("Übungen", close) {
-        Choices(listOf("Alle Übungen", "Favoriten", "Zuletzt"), which) { which = it }
-
         Field("Übung oder Gerät suchen", search) {
             search = it
             family = null
         }
-        Choices(listOf("Alle") + muscles, muscle) { muscle = it }
+        WrappedChoices(listOf("Alle Übungen", "Favoriten", "Zuletzt"), which) { which = it }
+        var filters by rememberSaveable { mutableStateOf(false) }
+        TrainingDisclosure("Filter", (if (muscle == "Alle") "Alle Muskelgruppen" else muscle) +
+            " · " + selectedGears.joinToString().ifEmpty { "Alle Geräte" }, filters) { filters = it }
+        if (filters) WrappedChoices(listOf("Alle") + muscles, muscle) { muscle = it }
         if (!readOnly)
             Action("+ Eigene Übung") {
                 selected = Exercise(search, muscles.first(), gearTypes.first())
             }
         var gear by remember { mutableStateOf(false) }
-        TextButton({ gear = !gear }) {
-            Text("Ausstattung · " + data.options.gears.joinToString().ifEmpty { "Alle" })
+        if (filters) TextButton({ gear = !gear }) {
+            Text("Ausstattung · " + selectedGears.joinToString().ifEmpty { "Alle" })
         }
-        if (gear)
+        if (filters && gear)
             gearTypes.forEach { g ->
-                Toggle(g, g in data.options.gears) { on ->
-                    vm.runAction {
+                Toggle(g, g in selectedGears) { on ->
+                    if (readOnly) transientGears = if (on) transientGears + g else transientGears - g
+                    else vm.runAction {
                         changeOptions { it.copy(gears = if (on) it.gears + g else it.gears - g) }
                     }
                 }
             }
-        val options = data.options
         val query = search.searchKey()
         val matches =
             data.exercises.filter {
                 (muscle == "Alle" || it.muscle == muscle) &&
                     index.getValue(it).near(query) &&
-                    (options.gears.isEmpty() || it.gear in options.gears) &&
+                    (selectedGears.isEmpty() || it.gear in selectedGears) &&
                     when (which) {
                         "Favoriten" -> it.id in favorites
                         "Zuletzt" -> it.id in recent
@@ -204,7 +225,7 @@ fun Picker(
                         Column(
                             Modifier.weight(1f)
                                 .clickable { if (select == null) selected = ex else select(ex) }
-                                .padding(vertical = 8.dp)
+                                .heightIn(min = 48.dp).padding(vertical = 8.dp)
                         ) {
                             Heading(ex.name, 16)
                             Hint(ex.muscle + " · " + ex.gear)
@@ -313,7 +334,7 @@ fun PlanEditor(
                             Field("Trainingstag", day.name) {
                                 update(entry.copy(day = day.copy(name = it)))
                             }
-                            Choices(weekdays, weekdays[day.weekday - 1]) {
+                            WrappedChoices(weekdays, weekdays[day.weekday - 1]) {
                                 update(
                                     entry.copy(day = day.copy(weekday = weekdays.indexOf(it) + 1))
                                 )

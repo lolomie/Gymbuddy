@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.*
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.*
@@ -25,6 +27,25 @@ fun Label(value: String) {
     )
 }
 
+internal val onboardingWeekdayNames = listOf("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
+internal fun toggleAvailableDay(mask: Int, index: Int): Int =
+    if (index in 0..6) mask xor (1 shl (index + 1)) else mask
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun OnboardingWeekdays(mask: Int, change: (Int) -> Unit) {
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        weekdays.forEachIndexed { index, short ->
+            val selected = mask and (1 shl (index + 1)) != 0
+            FilterChip(selected, { change(toggleAvailableDay(mask, index)) },
+                label = { Text(short) },
+                modifier = Modifier.sizeIn(minWidth = 52.dp, minHeight = 48.dp)
+                    .semantics { contentDescription = onboardingWeekdayNames[index] })
+        }
+    }
+}
+
 @Composable
 fun GoalEditor(data: Snapshot, vm: GymViewModel, first: Boolean, close: () -> Unit) {
     val now = LocalDate.now(vm.store.clock)
@@ -43,6 +64,9 @@ fun GoalEditor(data: Snapshot, vm: GymViewModel, first: Boolean, close: () -> Un
     var target by remember { mutableStateOf(current?.targetGrams?.kgText().orEmpty()) }
     var weight by remember { mutableStateOf("") }
     var create by remember { mutableStateOf(false) }
+    var details by rememberSaveable { mutableStateOf(!first && (current?.focus != null || current?.targetGrams != null)) }
+    var planDetails by rememberSaveable { mutableStateOf(false) }
+    var focusPicker by rememberSaveable { mutableStateOf(false) }
     var split by
         remember(profile.available, weekly) {
             mutableStateOf(profile.proposal(weekly)?.plan?.name ?: "Ganzkörper")
@@ -66,11 +90,16 @@ fun GoalEditor(data: Snapshot, vm: GymViewModel, first: Boolean, close: () -> Un
                     Phase(
                         since = now.toEpochDay(),
                         mode = mode,
-                        focus = if (simple) null else focus,
-                        goalKg = if (simple || focus == null) null else load.decimal(),
-                        count = count,
-                        reps = reps,
-                        targetGrams = if (!simple && mode == LOSE) grams(target) else null,
+                        focus = if (simple) current?.focus.takeUnless { first } else focus,
+                        goalKg = if (simple) current?.goalKg.takeUnless { first } else if (focus == null) null else load.decimal(),
+                        count = if (simple && !first) current?.count ?: count else count,
+                        reps = if (simple && !first) current?.reps ?: reps else reps,
+                        targetGrams = when {
+                            mode != LOSE -> null
+                            simple && !first -> current?.targetGrams
+                            simple -> null
+                            else -> grams(target)
+                        },
                     )
                 )
                 if (!simple && create && proposal != null) plan(proposal)
@@ -84,6 +113,7 @@ fun GoalEditor(data: Snapshot, vm: GymViewModel, first: Boolean, close: () -> Un
         else "Ziel ändern",
         { if (step > 0) step-- else skip() },
     ) {
+        if (first) Hint("Schritt ${step + 1} von 4 · jederzeit überspringbar")
         when (step) {
             0 -> {
                 Spacer(Modifier.height(16.dp))
@@ -98,6 +128,7 @@ fun GoalEditor(data: Snapshot, vm: GymViewModel, first: Boolean, close: () -> Un
                 }
                 Spacer(Modifier.weight(1f))
                 Primary("Weiter") { step = 1 }
+                if (first) TextButton({ save(true) }, Modifier.fillMaxWidth()) { Text("Nur Ziel speichern") }
                 TextButton({ skip() }, Modifier.fillMaxWidth()) {
                     Text(if (first) "Erst mal frei trainieren" else "Zurück")
                 }
@@ -105,17 +136,7 @@ fun GoalEditor(data: Snapshot, vm: GymViewModel, first: Boolean, close: () -> Un
             1 -> {
                 Title("Wann passt es?")
                 Hint("Verfügbare Tage · Mehrfachauswahl")
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    weekdays.forEachIndexed { i, w ->
-                        val mask = 1 shl (i + 1)
-                        FilterChip(
-                            profile.available and mask != 0,
-                            { profile = profile.copy(available = profile.available xor mask) },
-                            label = { Text(w) },
-                            modifier = Modifier.sizeIn(minWidth = 52.dp, minHeight = 48.dp),
-                        )
-                    }
-                }
+                OnboardingWeekdays(profile.available) { profile = profile.copy(available = it) }
                 if (first) Steps("Einheiten pro Woche", weekly, 1..14) { weekly = it }
                 else Hint("Wochenziel unter „Profil und Ziele“ ändern.")
                 Field("Minuten pro Woche · optional", budget, number = true) { budget = it }
@@ -164,25 +185,21 @@ fun GoalEditor(data: Snapshot, vm: GymViewModel, first: Boolean, close: () -> Un
             else -> {
                 Title("Dein Fokus")
                 Label(if (fitness) "Kraft & Fitness" else mode)
-                Hint("Fokusübung · optional")
-                ExerciseChoice(
-                    data,
-                    listOf("") + data.exercises.sortedBy { it.name }.map { it.id },
-                    focus,
-                ) {
-                    focus = it.ifEmpty { null }
-                }
-                if (focus != null) {
-                    Field("Etappenziel in kg · optional", load, number = true) { load = it }
-                    if (load.isNotBlank()) {
-                        Steps("Sätze", count, 1..30) { count = it }
-                        Steps("Wiederholungen", reps, 1..200) { reps = it }
+                TrainingDisclosure("Ziel genauer einstellen", "Fokusübung und Gewicht · optional", details) { details = it }
+                if (details) {
+                    Route("Fokusübung · optional", focus?.let { data.exercise(it).label } ?: "Keine gewählt") { focusPicker = true }
+                    if (focus != null) {
+                        TextButton({ focus = null; load = "" }) { Text("Fokus entfernen") }
+                        Field("Etappenziel in kg · optional", load, number = true) { load = it }
+                        if (load.isNotBlank()) {
+                            Steps("Sätze", count, 1..30) { count = it }
+                            Steps("Wiederholungen", reps, 1..200) { reps = it }
+                        }
                     }
+                    if (first && data.weights.isEmpty())
+                        Field("Körpergewicht heute · kg", weight, number = true) { weight = it }
+                    if (mode == LOSE) Field("Zielgewicht in kg · optional", target, number = true) { target = it }
                 }
-                if (first && data.weights.isEmpty())
-                    Field("Körpergewicht heute · kg", weight, number = true) { weight = it }
-                if (mode == LOSE)
-                    Field("Zielgewicht in kg · optional", target, number = true) { target = it }
                 if (split == "Individuell" && data.plans.isEmpty()) {
                     Hint(
                         "Deinen eigenen Split erstellst du nach der Zielwahl unter Training → Trainingspläne → Individuell."
@@ -200,8 +217,9 @@ fun GoalEditor(data: Snapshot, vm: GymViewModel, first: Boolean, close: () -> Un
                                     entry.minutes() +
                                     " Min."
                             )
-                            Hint(entry.items.joinToString { data.exercise(it.exercise).name })
+                            if (planDetails) Hint(entry.items.joinToString { data.exercise(it.exercise).name })
                         }
+                        TrainingDisclosure("Übungen im Vorschlag", null, planDetails) { planDetails = it }
                         Toggle("Plan anlegen", create) { create = it }
                     }
                 } else
@@ -213,11 +231,19 @@ fun GoalEditor(data: Snapshot, vm: GymViewModel, first: Boolean, close: () -> Un
                     (load.isEmpty() || focus == null || (load.decimal() ?: 0.0) in 0.01..3000.0) &&
                         (weight.isEmpty() || grams(weight) != null) &&
                         (mode != LOSE || target.isEmpty() || grams(target) != null)
-                if (!valid) Hint("Bitte positive kg-Werte prüfen.")
+                if (!valid) {
+                    Hint("Bitte positive kg-Werte prüfen.")
+                    if (!details) Action("Optionale Angaben prüfen") { details = true }
+                }
                 Primary("Ziel speichern", valid) { save(false) }
+                if (create && proposal != null) Hint("Beim Überspringen wird kein neuer Plan angelegt.")
                 Action("Optionale Angaben überspringen") { save(true) }
             }
         }
+    }
+    if (focusPicker) Picker(data, vm, { focusPicker = false }, readOnly = true) {
+        focus = it.id
+        focusPicker = false
     }
 }
 

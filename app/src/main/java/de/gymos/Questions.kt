@@ -19,6 +19,7 @@ data class Answer(
     val repetitionsDelta: Int? = null,
     val painStop: Boolean = false,
     val onlineExplanation: String? = null,
+    val nutritionSourceIds: List<String> = emptyList(),
 )
 
 fun interface CoachAnswerEngine {
@@ -108,6 +109,13 @@ object LocalCoach : CoachAnswerEngine {
                 )
             )
                 return unknown("Ich kann hier nur lokale Trainingsfragen beantworten.")
+            when (NutritionKnowledge.route(q.text)) {
+                NutritionRoute.GENERAL_EDUCATION -> NutritionKnowledge.answer(q.text)?.let { education ->
+                    return Answer("Ernährungswissen", education.text, Question(""), nutritionSourceIds = education.sourceIds)
+                }
+                NutritionRoute.OUTSIDE_SCOPE -> return unknown(NutritionKnowledge.outsideScopeMessage)
+                NutritionRoute.NOT_NUTRITION -> Unit
+            }
             q.publicConversationTask()?.let { task ->
                 return Answer(if (task.greeting) "Begrüßung" else "Trainingswissen", task.fallback, Question(""))
             }

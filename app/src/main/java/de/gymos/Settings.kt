@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -146,40 +147,38 @@ fun Settings(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit, close: 
                     }
                 }
         }
+    var section by rememberSaveable { mutableStateOf("") }
+    val choice by vm.coachChoice.collectAsState()
+    val device = remember(context) { DeviceCoach.get(context) }
+    val deviceState by device.state.collectAsState()
+    val coachSummary = when (choice.source) {
+        CoachSource.DEVICE -> if (deviceState.installed && deviceState.enabled) "Geräte-KI ausgewählt · lokal" else "Offline-Coach"
+        CoachSource.CLOUD_BETA -> "Cloud-KI ausgewählt · Beta"
+        CoachSource.CLOUD_OWNER -> "Cloud-KI ausgewählt · Entwicklertest"
+        CoachSource.OFFLINE -> "Offline-Coach"
+    }
+    val coachChildren = setOf("Geräte-KI", "Cloud-KI", "Persönlicher Entwicklertest", "Motivation")
+    fun backSection() {
+        if (section in coachChildren) section = "Coach & Motivation"
+        else if (section.isNotBlank()) section = "" else close()
+    }
     var goals by remember { mutableStateOf(false) }
     var weight by remember { mutableStateOf(false) }
     if (goals) Goals(data, vm) { goals = false }
     if (weight) Weigh(data, vm) { weight = false }
     if (goals || weight) return
-    Sheet("Einstellungen", close) {
-        var section by remember { mutableStateOf("") }
-        val sections =
-            listOf(
-                "Profil & Ziele",
-                "Darstellung",
-                "Erinnerungen",
-                "Satzpause",
-                "Meine Apps",
-                "Datenschutz & Dateien",
-            )
-        val details =
-            listOf(
-                if (data.options.fitness) "Kraft & Fitness"
-                else data.phase?.mode ?: "Freies Training",
-                "Design, Animationen und Coach",
-                "Zeiten und Häufigkeit",
-                "Vibration und System-Countdown",
-                "Schnellzugriffe",
-                "Backup, Export und Reset",
-            )
-        sections.forEachIndexed { i, item ->
-            if (i == 4) Integrations(data, vm) else Route(item, details[i]) { section = item }
-        }
-        Hint("GYM.OS 5.0  ·  Lokal auf diesem Gerät")
-        if (section.isNotBlank())
-            Sheet(section, { section = "" }) {
-                when (section) {
-                    sections[0] -> {
+    Sheet(section.ifBlank { "Einstellungen" }, ::backSection) {
+        if (section.isBlank()) {
+            Route("Profil & Ziele", if (data.options.fitness) "Kraft & Fitness" else data.phase?.mode ?: "Freies Training") { section = "Profil & Ziele" }
+            Route("Coach & Motivation", coachSummary) { section = "Coach & Motivation" }
+            Route("Darstellung", if(data.options.systemTheme) "Systemdesign" else if(data.light) "Hell" else "Dunkel") { section = "Darstellung" }
+            Route("Erinnerungen", if(prefs.enabled && context.allowed()) "Aktiv · bis zu ${prefs.limit} pro Tag" else "Aus oder Android blockiert") { section = "Erinnerungen" }
+            Route("Satzpause", if (data.options.ongoing) "System-Countdown" else "Ohne System-Countdown") { section = "Satzpause" }
+            Integrations(data, vm)
+            Route("Datenschutz & Dateien", "Backup, Export und Reset") { section = "Datenschutz & Dateien" }
+            Hint("GYM.OS 5.0 · Trainingsdaten lokal")
+        } else when (section) {
+            "Profil & Ziele" -> {
                         Route("Ziel verwalten", data.phase?.mode) { goals = true }
                         data.profile?.let { profile ->
                             Toggle("Gewicht anzeigen", profile.showWeight) { show ->
@@ -188,7 +187,7 @@ fun Settings(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit, close: 
                             if (profile.showWeight) Route("Gewicht eintragen") { weight = true }
                         }
                     }
-                    sections[1] -> {
+            "Darstellung" -> {
                         val styles = listOf("Dunkel", "Hell", "System")
                         styles.forEachIndexed { i, label ->
                             OptionRow(
@@ -212,13 +211,26 @@ fun Settings(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit, close: 
                         Toggle("Animationen", data.options.animation) { on ->
                             vm.runAction { changeOptions { it.copy(animation = on) } }
                         }
-                        val choice by vm.coachChoice.collectAsState()
-                        val onlineCoach = choice.source == CoachSource.CLOUD_OWNER
-                        Label("Coach")
-                        DeviceCoachSettings(vm::selectDeviceCoach)
-                        val betaCoach = choice.source == CoachSource.CLOUD_BETA
-                        if (onlineCoachConfigured) CloudCoachBetaSettings(vm.cloudCoachBeta, betaCoach, vm::setCloudCoachSelected)
-                        if (onlineCoachConfigured) {
+            }
+            "Coach & Motivation" -> {
+                Hint(coachSummary)
+                Route("Geräte-KI", when {
+                    !deviceState.runtimeAvailable -> "In diesem Build nicht enthalten"
+                    !deviceState.supportedDevice -> "Gerät nicht unterstützt"
+                    !deviceState.installed -> "Modell nicht installiert"
+                    deviceState.enabled -> "Modell installiert · ausgewählt"
+                    else -> "Modell installiert · aus"
+                }) { section = "Geräte-KI" }
+                if (onlineCoachConfigured) {
+                    Route("Cloud-KI", "Optionale Beta · Freigabe und Datenschutz") { section = "Cloud-KI" }
+                    Route("Persönlicher Entwicklertest", "Separater privater Gerätezugang") { section = "Persönlicher Entwicklertest" }
+                } else Hint("Online-KI ist in diesem Build nicht eingerichtet.")
+                Route("Motivation", if(data.options.quotes) "${data.options.persona} · ${data.options.intensity}" else "Aus") { section = "Motivation" }
+            }
+            "Geräte-KI" -> DeviceCoachSettings(vm::selectDeviceCoach)
+            "Cloud-KI" -> if (onlineCoachConfigured) CloudCoachBetaSettings(vm.cloudCoachBeta, choice.source == CoachSource.CLOUD_BETA, vm::setCloudCoachSelected)
+            "Persönlicher Entwicklertest" -> if (onlineCoachConfigured) {
+                val onlineCoach = choice.source == CoachSource.CLOUD_OWNER
                             val fingerprint by vm.coachFingerprint.collectAsState()
                             val busy by vm.coachAccessBusy.collectAsState()
                             Hint("Persönlicher Entwicklertest · CREW bleibt getrennt. Beim App-Start ist Cloud-KI aus.")
@@ -247,29 +259,20 @@ fun Settings(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit, close: 
                                 Hint("Bei Bilanz und Satzvergleich werden ausgewählte Übungs- und Satzwerte gesendet. Keine Notizen, Namen oder Körpermesswerte.")
                                 if (!busy) Confirm("Gerätezugang entfernen", "Den persönlichen Gerätezugang lokal löschen? Zur erneuten Nutzung ist ein neuer Freischaltcode nötig.", vm::removeCoachAccess)
                             }
-                        } else {
-                            ListItem(
-                                headlineContent = { Text("KI-Coach (Online)") },
-                                supportingContent = {
-                                    Text("Für diesen Build ist kein KI-Endpunkt eingerichtet.")
-                                },
-                                trailingContent = {
-                                    Switch(checked = false, onCheckedChange = null, enabled = false)
-                                },
-                            )
-                        }
+            }
+            "Motivation" -> {
                         Toggle("Motivation", data.options.quotes) { on ->
                             vm.runAction { changeOptions { it.copy(quotes = on) } }
                         }
                         if (data.options.quotes) {
                             Label("Motivationsstil")
-                            Choices(personas, data.options.persona) { value ->
+                            WrappedChoices(personas, data.options.persona) { value ->
                                 vm.runAction { changeOptions { it.copy(style = value) } }
                             }
                             VoiceControls(data, vm)
                         }
                     }
-                    sections[2] -> {
+            "Erinnerungen" -> {
                         Toggle("Benachrichtigungen", prefs.enabled) {
                             if (it) request(false) else save(prefs.copy(enabled = false))
                         }
@@ -322,13 +325,13 @@ fun Settings(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit, close: 
                             Action("Testbenachrichtigung") { request(true) }
                         }
                     }
-                    sections[3] -> {
+            "Satzpause" -> {
                         Toggle("Pausensignal mit Vibration", prefs.rest) {
                             save(prefs.copy(rest = it))
                         }
                         PauseSettings(data, vm)
                     }
-                    else -> {
+            "Datenschutz & Dateien" -> {
                         Title("Deine Daten.")
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Hint(
@@ -364,8 +367,8 @@ fun Settings(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit, close: 
                             }
                         }
                     }
-                }
-            }
+            else -> Unit
+        }
     }
     if (notice.isNotEmpty()) Notice(notice) { notice = "" }
     restoreData?.let { backup ->

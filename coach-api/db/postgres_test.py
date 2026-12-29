@@ -55,6 +55,7 @@ class DatabaseTests(unittest.TestCase):
         with psycopg.connect(cls.dsn,autocommit=True) as db:
             db.execute("CREATE ROLE anon LOGIN; CREATE ROLE authenticated LOGIN; CREATE ROLE crew_api LOGIN; CREATE SCHEMA gymcrew AUTHORIZATION crew_api; SET ROLE crew_api; CREATE TABLE gymcrew.private_test (v text); INSERT INTO gymcrew.private_test VALUES ('synthetic'); RESET ROLE; REVOKE ALL ON SCHEMA gymcrew FROM PUBLIC")
             db.execute((HERE/'schema.postgres.sql').read_text())
+            db.execute((HERE/'migration.conversation-v2.sql').read_text())
             db.execute('ALTER ROLE coach_beta_api LOGIN')
 
     def setUp(self):
@@ -99,6 +100,23 @@ class DatabaseTests(unittest.TestCase):
         self.assertFalse(self.val('verify',(d,VERSION)))
         self.assertEqual(self.val('enroll',(d,i,VERSION)),'unauthorized') # spent invite cannot reactivate
         self.assertEqual(self.val('claim',(d,VERSION)),'unauthorized')
+
+    def test_v2_enrollment_separate_consent_and_shared_quota(self):
+        d,i=self.enroll()
+        v2='coach-cloud-v2'
+        self.assertFalse(self.val('verify',(d,v2)))
+        self.assertEqual(self.val('claim',(d,v2)),'unauthorized')
+        self.assertEqual(self.val('enroll',(d,self.give_invite(),v2)),'unauthorized')
+        e,j=fp(),self.give_invite()
+        self.assertEqual(self.val('enroll',(e,j,v2)),'ok')
+        self.assertEqual(self.val('enroll',(e,j,v2)),'ok')
+        self.assertFalse(self.val('verify',(e,VERSION)))
+        self.assertEqual(self.val('claim',(e,VERSION)),'unauthorized')
+        self.assertEqual(self.val('claim',(e,v2)),'ok')
+        self.assertEqual(self.val('claim',(d,VERSION)),'ok')
+        self.assertEqual(self.admin('SELECT requests FROM gymcoach.day_budget',one=True),2)
+        self.assertTrue(self.val('revoke',(e,)))
+        self.assertEqual(self.val('claim',(e,v2)),'unauthorized')
 
     def test_concurrent_one_invite(self):
         i=self.give_invite()

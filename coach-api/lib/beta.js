@@ -4,6 +4,7 @@ const { createHash } = require('node:crypto');
 const { createPostgresStore } = require('./beta-store');
 
 const CONSENT = 'coach-cloud-v1';
+const {V2, validConversationAsk, conversationPayload, validConversationAnswer} = require('./conversation');
 const MODEL = '@cf/mistralai/mistral-small-3.1-24b-instruct';
 const QUESTION = /^(Fasse meine Trainingseinheiten zusammen\.|Erkläre die Veränderung meiner Wiederholungsleistung\.)( Zeitraum: (Heute|Gestern|Woche|Vorwoche|Monat|Vormonat|Zuletzt)\.)?$/u;
 const STYLES = new Set(['Beast','Strategist','Mentor','Mix']);
@@ -99,32 +100,34 @@ function createBetaHandler(env=process.env, provider=global.fetch, injectedStore
     return async function beta(body, req, res) {
         const hash = deviceHash(req.headers?.authorization);
         if (!hash) return fail(res,401,'unauthorized');
-        if (!isObject(body) || body.mode !== 'beta' || body.consent !== CONSENT ||
+        if (!isObject(body) || body.mode !== 'beta' || ![CONSENT,V2].includes(body.consent) ||
             !['enroll','verify','ask','revoke'].includes(body.action)) return fail(res,400,'invalid_body');
         const action = body.action;
+        const conversational = body.consent === V2;
         if (action === 'enroll') {
             if (!keys(body,['mode','action','consent','invite']) || !inviteHash(body.invite))
                 return fail(res,400,'invalid_body');
         } else if (action === 'ask') {
-            if (!validAsk(body)) return fail(res,400,'invalid_body');
+            if (!(conversational ? validConversationAsk(body) : validAsk(body))) return fail(res,400,conversational ? 'conversation_not_supported' : 'invalid_body');
         } else if (!keys(body,['mode','action','consent'])) {
             return fail(res,400,'invalid_body');
         }
 
         // Revocation remains available while inference or beta enrolment is disabled.
         if (action !== 'revoke' && env.COACH_BETA_ENABLED !== 'true') return fail(res,503,'beta_disabled');
+        if (action !== 'revoke' && conversational && env.COACH_CONVERSATION_ENABLED !== 'true') return fail(res,503,'conversation_disabled');
         const config = action === 'revoke' ? null : providerConfig(env);
         if (action !== 'revoke' && !config) return fail(res,503,'provider_not_configured');
-        const payload = action === 'ask' ? JSON.stringify(providerPayload(body)) : null;
+        const payload = action === 'ask' ? JSON.stringify(conversational ? conversationPayload(body, MODEL) : providerPayload(body)) : null;
         if (payload !== null && Buffer.byteLength(payload,'utf8') > 2000) return fail(res,400,'invalid_body');
         try {
             const db = database();
             if (action === 'enroll') {
-                const state = await db.enroll(hash,inviteHash(body.invite),CONSENT);
+                const state = await db.enroll(hash,inviteHash(body.invite),body.consent);
                 return state === 'ok' ? res.status(200).json({authorized:true}) : fail(res,401,'unauthorized');
             }
             if (action === 'verify') {
-                return await db.verify(hash,CONSENT) === true
+                return await db.verify(hash,body.consent) === true
                     ? res.status(200).json({authorized:true}) : fail(res,401,'unauthorized');
             }
             if (action === 'revoke') {
@@ -134,7 +137,7 @@ function createBetaHandler(env=process.env, provider=global.fetch, injectedStore
 
             // Claim a durable quota slot atomically *before* one provider call. Failed, timed-out or
             // ambiguous calls still consume their slot. Never retry or refund, even on provider errors.
-            const state = await db.claim(hash,CONSENT);
+            const state = await db.claim(hash,body.consent);
             if (state === 'unauthorized') return fail(res,401,'unauthorized');
             if (state === 'rate_limited') return fail(res,429,'rate_limited');
             if (state !== 'ok') return fail(res,503,'beta_unavailable');
@@ -154,7 +157,7 @@ function createBetaHandler(env=process.env, provider=global.fetch, injectedStore
             if (!response.ok) return fail(res,502,'provider_error');
             const data = await response.json();
             const answer = data?.choices?.[0]?.message?.content;
-            if (!validAnswer(answer,body.facts)) return fail(res,502,'invalid_provider_answer');
+            if (!(conversational ? validConversationAnswer(answer,body.facts) : validAnswer(answer,body.facts))) return fail(res,502,'invalid_provider_answer');
             return res.status(200).json({answer:answer.trim()});
         } catch (_) {
             return fail(res,controller.signal.aborted ? 504 : 502,controller.signal.aborted ? 'timeout' : 'provider_error');

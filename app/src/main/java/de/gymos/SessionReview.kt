@@ -1,0 +1,75 @@
+package de.gymos
+
+import java.time.ZoneId
+import kotlin.math.abs
+
+internal data class SessionProjection(val samples: Int, val load: Double, val last: Int, val low: Int, val high: Int)
+internal fun sessionProjection(series: List<Attempt>, zone: ZoneId): SessionProjection? {
+    val rows = series.takeLast(4)
+    if (rows.size != 4) return null
+    val last = rows.last()
+    val load = last.load ?: return null
+    if (!load.isFinite() || load <= 0 || rows.any { r -> !r.complete || r.load != load || r.goal != last.goal || r.sets.any { !it.valid() || (it.rir ?: 0) <= 0 } || r.sets.map { it.rir } != last.sets.map { it.rir } }) return null
+    if (rows.zipWithNext().any { (a,b) -> b.session.start.date(zone).toEpochDay() - a.session.start.date(zone).toEpochDay() !in 1L..LimitsV1.maximumGap.toLong() }) return null
+    if (rows.any { row -> row.reps.any { it < row.goal.low || it > row.goal.high } } || last.reps.all { it >= last.goal.high }) return null
+    val sums = rows.map { it.reps.sum() }
+    val deltas = sums.zipWithNext { a,b -> b-a }
+    if (deltas.any { abs(it) > LimitsV1.jump } || (deltas.any { it < 0 } && deltas.any { it > 0 })) return null
+    // Observed one-step trend envelope; always includes repetition of last total,
+    // never a statistical confidence interval or a guarantee of growth.
+    val baseline = sums.last()
+    val low = (baseline + minOf(0,deltas.minOrNull() ?: 0)).coerceAtLeast(last.goal.count * last.goal.low)
+    val high = (baseline + maxOf(0,deltas.maxOrNull() ?: 0)).coerceAtMost(last.goal.count * last.goal.high)
+    return SessionProjection(rows.size, load, baseline, low, high)
+}
+internal data class SessionExerciseReview(val exercise: Exercise, val work: List<WorkoutSet>, val prior: Attempt?, val current: Attempt?, val delta: Int?, val projection: SessionProjection?)
+internal data class SessionReview(val positives: List<String>, val limitations: List<String>, val recommendation: String, val projection: String?, val exercises: List<SessionExerciseReview>, val volume: Double, val sets: Int, val reps: Int)
+internal fun Analysis.reviewCompleted(session: WorkoutSession): SessionReview? {
+    if (session.end == null || history.none { it.id == session.id }) return null
+    val sessionEfforts = efforts.filter { it.session.id == session.id }
+    val moves = data.movesOf(session.id)
+    val rows = sessionEfforts.flatMap { it.work }
+    val lowEnergy = data.options.checkins[session.id] == "Wenig Energie"
+    // Local conservative text gate only; not a diagnosis and no note leaves device.
+    val concern = listOf("schmerz","verletz","schwind","atemnot","brustdruck","übelkeit","fieber","krank","tut weh","pain").any { session.note.lowercase(java.util.Locale.ROOT).contains(it) }
+    val review = sessionEfforts.map { e ->
+        val current = data.attempt(session,e.exercise)
+        // Same saved plan-day identity and exercise. Free sessions may compare only
+        // same exact Target/regular load/RIR; do not compare across exercise variants.
+        val attempts = history.asReversed().filter { it.start < session.start && it.day == session.day && it.start.date(zone) < session.start.date(zone) }.mapNotNull { data.attempt(it,e.exercise) }
+        val prior = attempts.lastOrNull()?.takeIf { p -> current != null && p.complete && current.complete && p.goal == current.goal && p.load == current.load && p.sets.all { it.rir != null } && p.sets.map { it.rir } == current.sets.map { it.rir } && session.start.date(zone).toEpochDay()-p.session.start.date(zone).toEpochDay() in 1L..LimitsV1.maximumGap.toLong() }
+        val delta = if (prior != null && current != null) current.reps.sum()-prior.reps.sum() else null
+        val ex = data.exercise(e.exercise)
+        val projection = if (current != null && !concern && !lowEnergy && ex.gear !in listOf("Körpergewicht","Unterstützt")) sessionProjection(attempts+current,zone) else null
+        SessionExerciseReview(ex,e.work,prior,current,delta,projection)
+    }
+    val positives = buildList {
+        if (rows.isNotEmpty()) add("${rows.size} bestätigte Arbeitssätze und ${rows.sumOf { it.reps }} Wiederholungen gespeichert.")
+        review.filter { (it.delta ?: 0) > 0 }.maxByOrNull { it.delta ?: 0 }?.let { add("${it.exercise.name}: ${it.delta} Wiederholungen mehr bei gleicher Last, Satzvorgabe und Reserve.") }
+        val record = records.firstOrNull { it.effort.session.id == session.id }
+        if (record != null) add("Bestleistung: ${data.exercise(record.effort.exercise).name} · ${record.title} · ${record.value}.")
+        if (isEmpty()) add("Einheit gespeichert; keine bestätigten Vergleichssätze vorhanden.")
+    }.take(3)
+    val limitations = buildList {
+        if (concern) add("Deine Notiz enthält möglicherweise Beschwerden. Ich kann sie nicht medizinisch beurteilen.")
+        if (lowEnergy) add("Du hast wenig Energie angegeben. Leistungssteigerungen werden nicht empfohlen.")
+        val skipped = moves.count { it.skipped }; if (skipped > 0) add("$skipped Übungen wurden übersprungen; Gründe sind nicht ableitbar.")
+        val incomplete = moves.count { !it.skipped && data.setsOf(it.id).count { row -> row.working && row.kind == WORK } < it.goal.count }; if (incomplete > 0) add("Bei $incomplete Übungen liegen weniger bestätigte reguläre Sätze vor als im Ziel vorgesehen.")
+        val unknown = rows.count { it.rir == null }; if (unknown > 0) add("Bei $unknown Arbeitssätzen fehlt die Wiederholungsreserve.")
+        review.filter { (it.delta ?: 0) < 0 }.minByOrNull { it.delta ?: 0 }?.let { add("${it.exercise.name}: ${-it.delta!!} Wiederholungen weniger bei gleicher Last und Reserve. Die Ursache ist unbekannt.") }
+        if (review.none { it.prior != null }) add("Keine direkt vergleichbare frühere Einheit verfügbar.")
+        if (isEmpty()) add("Keine auffällige Abweichung in den erfassten Vergleichsdaten.")
+    }
+    val candidate = review.firstOrNull { it.projection != null }
+    val projection = candidate?.let { row -> row.projection?.let { p -> "${row.exercise.name}: bei ${p.load.fmt()} kg etwa ${if (p.low == p.high) p.low.toString() else "${p.low}–${p.high}"} Gesamtwiederholungen. ${p.samples} vergleichbare Versuche; Orientierung bei ähnlicher Tagesform, keine Garantie." } }
+    val safer = review.firstOrNull { it.current?.sets?.any { r -> r.rir == 0 } == true || (it.delta ?: 0) < 0 }
+    val next = when {
+        concern -> "Bei Beschwerden nicht weitertrainieren. Lass erhebliche oder anhaltende Beschwerden fachlich abklären."
+        lowEnergy -> "Nimm dir Erholung; wähle die nächste Belastung erst nach deiner Tagesform."
+        safer != null -> "${safer.exercise.name}: prüfe die Ausführung und halte oder reduziere die Last nach Bedarf; keine Steigerung erzwingen."
+        rows.any { it.rir == null } -> "Erfasse beim nächsten vergleichbaren Satz die Wiederholungsreserve, bevor du die Last erhöhst."
+        candidate != null -> "${candidate.exercise.name}: wiederhole zunächst die gleiche Last mit kontrollierter Technik und dokumentiere die Reserve."
+        else -> "Wiederhole eine vertraute Übung bei vergleichbarer Last und Satzvorgabe; dokumentiere Ausführung und Reserve."
+    }
+    return SessionReview(positives,limitations,next,projection,review,rows.volume(),rows.size,rows.sumOf { it.reps })
+}

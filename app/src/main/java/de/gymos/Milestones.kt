@@ -4,6 +4,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.res.painterResource
@@ -92,6 +93,8 @@ fun DayResult(stats: Analysis, session: WorkoutSession, vm: GymViewModel) {
     val total = stats.volumeOn(date)
     val rows = stats.efforts.filter { it.session.id == session.id }.flatMap { it.work }
     val multiple = stats.history.count { it.start.date(stats.zone) == date } > 1
+    val review = remember(stats, session) { stats.reviewCompleted(session) }
+    var showDetails by rememberSaveable(session.id) { mutableStateOf(false) }
     val motion = LocalMotion.current
     val entrance =
         remember(session.id) { androidx.compose.animation.core.Animatable(if (motion) 0f else 1f) }
@@ -115,6 +118,23 @@ fun DayResult(stats: Analysis, session: WorkoutSession, vm: GymViewModel) {
             Hint(
                 (if (date == stats.today) "Heute" else date.short()) + " · kumuliertes Tagesvolumen"
             )
+        } else Hint(date.short() + " · Kein messbares Arbeitsvolumen")
+        review?.let { r ->
+            Hint("Diese Einheit · ${r.volume.fmt()} kg · ${r.sets} Arbeitssätze · ${r.reps} Wdh.")
+            HorizontalDivider(color = Line)
+            Label("Coach · aus deinen Trainingsdaten")
+            Heading("Dein Trainingsfazit", 24)
+            r.positives.forEach { Text(it, style = MaterialTheme.typography.bodyLarge) }
+            Label("Darauf achten")
+            Text(r.limitations.first(), style = MaterialTheme.typography.bodyLarge)
+            Label("Nächste Einheit")
+            Text(r.recommendation, style = MaterialTheme.typography.bodyLarge)
+            r.projection?.let { Hint(it) } ?: Hint("Noch keine belastbare Prognose bei vergleichbarer Last und Reserve.")
+        }
+        TextButton(onClick = { showDetails = !showDetails }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(if (showDetails) "Details ausblenden" else "Trainingsdetails ansehen")
+        }
+        if (showDetails) {
             comparison(total)?.let { ref ->
                 Image(
                     painterResource(ref.image),
@@ -125,7 +145,6 @@ fun DayResult(stats: Analysis, session: WorkoutSession, vm: GymViewModel) {
                 Heading(ref.title, 26)
                 Hint(ref.note)
             }
-        } else Hint(date.short() + " · Kein messbares Arbeitsvolumen")
         HorizontalDivider(color = Line)
         if (multiple) Label("Diese Einheit · " + rows.volume().fmt() + " kg")
         val metrics =
@@ -168,12 +187,24 @@ fun DayResult(stats: Analysis, session: WorkoutSession, vm: GymViewModel) {
                 }
         }
         Hint(stats.comparisonFor(session) ?: "Noch keine direkt vergleichbare Einheit.")
+            review?.let { r ->
+                r.limitations.drop(1).forEach { Hint(it) }
+                r.exercises.forEach { e ->
+                    HorizontalDivider(color = Line)
+                    Heading(e.exercise.name, 18)
+                    e.work.forEach { set -> Text(set.performance + " · RIR " + (set.rir ?: "offen")) }
+                    if (e.delta != null) Hint("Vergleich zur Einheit am ${e.prior?.session?.start?.date(stats.zone)?.short()}: ${if(e.delta>0) "+" else ""}${e.delta} Wdh. bei gleicher Last und Reserve.")
+                    else Hint("Kein direkt vergleichbarer Satzverlauf.")
+                    e.projection?.let { p -> Hint("Nächster Versuch bei ${p.load.fmt()} kg: ${if(p.low==p.high) p.low.toString() else "${p.low}–${p.high}"} Gesamtwiederholungen (Orientierung, ${p.samples} vergleichbare Versuche).") }
+                }
+            }
+        }
         if (stats.data.options.quotes)
             Buddy {
                 val r = keepReading(stats, vm, session)
                 Label(r.headline)
                 Text(r.short, fontSize = 16.sp, lineHeight = 22.sp)
-                Hint(stats.finishNote(session))
+                if (review == null) Hint(stats.finishNote(session))
                 var showImpulse by remember(session.id) { mutableStateOf(false) }
                 TextButton({ showImpulse = true }) { Text("Persönlichen Impuls lesen") }
                 if (showImpulse)

@@ -153,6 +153,7 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
     var previous by remember { mutableStateOf<Question?>(null) }
     var dialog by remember { mutableStateOf("") }
     val focus = LocalFocusManager.current
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     val selected by vm.coachChoice.collectAsState()
     var interpreting by remember { mutableStateOf(false) }
     var attemptedDevice by remember { mutableStateOf(false) }
@@ -250,6 +251,7 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
                     val sourceText = when {
                         generated != null && conversational -> "Generierte Antwort · auf deinem Gerät"
                         ans.painStop -> "Sicherheitshinweis · lokal"
+                        ans.nutritionSourceIds.isNotEmpty() -> "Ernährungswissen · geprüfte Quellen"
                         ans.evidence.isNotEmpty() -> "Deine Trainingsdaten · geprüft"
                         else -> "Offline-Coach"
                     }
@@ -276,6 +278,9 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
                 ans.options.forEach { e -> Route(e.label) { submit(q.copy(exercise = e.id)) } }
                 if (ans.evidence.isNotEmpty())
                     TextButton({ dialog = "Belege" }) { Text("Grundlage ansehen · ${ans.evidence.size}") }
+                if (ans.nutritionSourceIds.isNotEmpty()) {
+                    TextButton({ dialog = "Ernährungsquellen" }) { Text("Quellen ansehen · ${ans.nutritionSourceIds.size}") }
+                }
                 if (ans.destination.isNotBlank())
                     Action(ans.destination) {
                         when (ans.destination) {
@@ -326,6 +331,12 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
             else "Fragetext bleibt lokal. Cloud-KI erhält nur freigegebene Fakten.")
     })
     when (dialog) {
+        "Ernährungsquellen" -> Sheet("Ernährungsquellen", { dialog = "" }) {
+            Hint("Allgemeine, redaktionell geprüfte Informationen. Links öffnen sich nur auf Wunsch im Browser.")
+            answer?.nutritionSourceIds?.mapNotNull { NutritionKnowledge.sources[it] }?.forEach { source ->
+                TextButton({ runCatching { uriHandler.openUri(source.url) } }) { Text("${source.publisher} · ${source.title}") }
+            }
+        }
         "Belege" ->
             Sheet("Grundlage", { dialog = "" }) {
                 Hint(
