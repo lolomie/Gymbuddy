@@ -174,6 +174,10 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
             catch (_: Exception) {
                 value = Answer("Unbekannt", "Die lokale Auswertung konnte gerade nicht erstellt werden. Deine Trainingsdaten sind unverändert.", Question(""))
                 return@produceState
+            } catch (_: LinkageError) {
+                // A failed class initializer in the local analysis must not close the activity.
+                value = Answer("Unbekannt", "Die lokale Auswertung konnte gerade nicht erstellt werden. Deine Trainingsdaten sind unverändert.", Question(""))
+                return@produceState
             }
             value = verified
             // Source revisions are captured only by an explicit question/selection.

@@ -82,4 +82,14 @@ class NutritionKnowledgeTest {
         assertNull(answer.deviceCoachPrompt(fixture.snap, q))
         assertNull(answer.coachRequest(fixture.snap))
     }
+
+    @Test fun portableUnicodeRulesUseWholeWordsAndRejectNonAsciiNumbers() {
+        assertEquals(NutritionRoute.NOT_NUTRITION, NutritionKnowledge.route("hey"))
+        assertEquals(NutritionRoute.NOT_NUTRITION, NutritionKnowledge.route("Wie kann ich meine Leistung messen?"))
+        assertEquals(NutritionRoute.GENERAL_EDUCATION, NutritionKnowledge.route("Welche eiweißreichen Lebensmittel sind gut?"))
+        assertEquals(NutritionRoute.GENERAL_EDUCATION, NutritionKnowledge.route("Welche Ernährung ist sinnvoll?"))
+        assertEquals(NutritionRoute.OUTSIDE_SCOPE, NutritionKnowledge.route("Welche Lebensmittel bei Unverträglichkeit?"))
+        assertEquals(NutritionRoute.OUTSIDE_SCOPE, NutritionKnowledge.route("Was soll ich essen? ١٢"))
+        assertEquals(NutritionRoute.OUTSIDE_SCOPE, NutritionKnowledge.route("Ich heiße Änne, was soll ich essen?"))
+    }
 }

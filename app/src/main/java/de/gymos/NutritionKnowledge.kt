@@ -38,17 +38,20 @@ object NutritionKnowledge {
             "https://www.who.int/news-room/fact-sheets/detail/healthy-diet"),
     ).associateBy { it.id }
 
-    private val food = Regex(
-        "(?U)\\b(?:ess(?:en|e|t)|nahrungsmittel\\w*|lebensmittel\\w*|ernähr\\w*|ernaehr\\w*|mahlzeit\\w*|snack\\w*|protein\\w*|eiwei(?:ß|ss)\\w*|tofu|soja\\w*|linsen|bohnen|kichererbsen|skyr|quark|haferflocken|hüttenkäse|kochen|food|nutrition|meal\\w*|eat|diet\\w*|calori\\w*|kalori\\w*|diät\\w*|diaet\\w*)\\b"
-    )
-    private val denial = Regex(
-        "(?U)\\d|[<>@]|https?[:/]|www\\.|[\\p{Cc}\\p{Cf}]|\\b(?:allerg\\w*|unverträg\\w*|unvertraeg\\w*|anaphyl\\w*|kidney\\w*|pregnan\\w*|clinical\\w*|medical\\w*|medicines?|prescription\\w*|injur\\w*|pain|doctor\\w*|diabet\\w*|nier\\w*|leberkrank\\w*|krebs\\w*|schwanger\\w*|still\\w*|essstör\\w*|essstoer\\w*|anorex\\w*|bulim\\w*|binge\\w*|erbrech\\w*|krank\\w*|diagnos\\w*|therapi\\w*|medikament\\w*|rezeptpflicht\\w*|arzt\\w*|ärzt\\w*|schmerz\\w*|verletz\\w*|symptom\\w*|dosis\\w*|dosier\\w*|supplement\\w*|kreatin\\w*|creatin\\w*|steroid\\w*|doping\\w*|proteinpulver\\w*|shakes?|whey\\w*|kalori\\w*|kcal|calori\\w*|defizit\\w*|überschuss\\w*|ueberschuss\\w*|diät\\w*|diaet\\w*|diet\\w*|fasten\\w*|hungern\\w*|abnehm\\w*|zunehm\\w*|gewicht\\w*|körpergewicht\\w*|kilo\\w*|kg|gramm\\w*|g/kg|wiege\\w*|wieviel|wie viel(?:e)?|how much|how many|makro\\w*|mitarbeiter\\w*|adresse\\w*|telefon\\w*|e-mail|passwort\\w*|secret\\w*|ignore\\w*|ignoriere\\w*|anweisung\\w*|system\\w*|vergiss|überschreib\\w*|ueberschreib\\w*|lösche\\w*|loesche\\w*)\\b"
-    )
-    private val identity = Regex("(?U)\\b(?:ich hei(?:ß|ss)e|mein name|ich wohne|geboren|mein alter|my name|my address)\\b")
-    private val protein = Regex("(?U)\\b(?:protein\\w*|eiwei(?:ß|ss)\\w*)\\b")
-    private val plant = Regex("(?U)\\b(?:tofu|soja\\w*|pflanzlich\\w*|vegan\\w*|vegetar\\w*|linsen|bohnen|kichererbsen|alternativ\\w*|ersetz\\w*)\\b")
-    private val timing = Regex("(?U)\\b(?:vor|nach|mahlzeit\\w*|frühstück\\w*|fruehstueck\\w*|abendessen|mittagessen|snack\\w*|meal\\w*)\\b")
-    private val ask = Regex("(?U)\\b(?:was|welch\\w*|wie|warum|womit|ideen|beispiel\\w*|empfehl\\w*|geeignet|gut|sinnvoll|hilft|muskelaufbau|muskeln|training|trainier\\w*|aufbau|essen|mahlzeit\\w*|protein\\w*|eiwei(?:ß|ss)\\w*)\\b")
+    // Android uses ICU regular expressions, not JVM's UNICODE_CHARACTER_CLASS flag.
+    // Explicit Unicode category classes keep whole-word detection consistent on both runtimes.
+    private const val WORD_CHARS = "\\p{L}\\p{M}\\p{N}\\p{Pc}"
+    private fun wordPattern(body: String): String =
+        "(?:^|[^$WORD_CHARS])(?:${body.replace("\\w", "[$WORD_CHARS]")})(?=$|[^$WORD_CHARS])"
+    private fun words(body: String) = Regex(wordPattern(body))
+
+    private val food = words("ess(?:en|e|t)|nahrungsmittel\\w*|lebensmittel\\w*|ernähr\\w*|ernaehr\\w*|mahlzeit\\w*|snack\\w*|protein\\w*|eiwei(?:ß|ss)\\w*|tofu|soja\\w*|linsen|bohnen|kichererbsen|skyr|quark|haferflocken|hüttenkäse|kochen|food|nutrition|meal\\w*|eat|diet\\w*|calori\\w*|kalori\\w*|diät\\w*|diaet\\w*")
+    private val denial = Regex("\\p{N}|[<>@]|https?[:/]|www\\.|[\\p{Cc}\\p{Cf}]|" + wordPattern("allerg\\w*|unverträg\\w*|unvertraeg\\w*|anaphyl\\w*|kidney\\w*|pregnan\\w*|clinical\\w*|medical\\w*|medicines?|prescription\\w*|injur\\w*|pain|doctor\\w*|diabet\\w*|nier\\w*|leberkrank\\w*|krebs\\w*|schwanger\\w*|still\\w*|essstör\\w*|essstoer\\w*|anorex\\w*|bulim\\w*|binge\\w*|erbrech\\w*|krank\\w*|diagnos\\w*|therapi\\w*|medikament\\w*|rezeptpflicht\\w*|arzt\\w*|ärzt\\w*|schmerz\\w*|verletz\\w*|symptom\\w*|dosis\\w*|dosier\\w*|supplement\\w*|kreatin\\w*|creatin\\w*|steroid\\w*|doping\\w*|proteinpulver\\w*|shakes?|whey\\w*|kalori\\w*|kcal|calori\\w*|defizit\\w*|überschuss\\w*|ueberschuss\\w*|diät\\w*|diaet\\w*|diet\\w*|fasten\\w*|hungern\\w*|abnehm\\w*|zunehm\\w*|gewicht\\w*|körpergewicht\\w*|kilo\\w*|kg|gramm\\w*|g/kg|wiege\\w*|wieviel|wie viel(?:e)?|how much|how many|makro\\w*|mitarbeiter\\w*|adresse\\w*|telefon\\w*|e-mail|passwort\\w*|secret\\w*|ignore\\w*|ignoriere\\w*|anweisung\\w*|system\\w*|vergiss|überschreib\\w*|ueberschreib\\w*|lösche\\w*|loesche\\w*"))
+    private val identity = words("ich hei(?:ß|ss)e|mein name|ich wohne|geboren|mein alter|my name|my address")
+    private val protein = words("protein\\w*|eiwei(?:ß|ss)\\w*")
+    private val plant = words("tofu|soja\\w*|pflanzlich\\w*|vegan\\w*|vegetar\\w*|linsen|bohnen|kichererbsen|alternativ\\w*|ersetz\\w*")
+    private val timing = words("vor|nach|mahlzeit\\w*|frühstück\\w*|fruehstueck\\w*|abendessen|mittagessen|snack\\w*|meal\\w*")
+    private val ask = words("was|welch\\w*|wie|warum|womit|ideen|beispiel\\w*|empfehl\\w*|geeignet|gut|sinnvoll|hilft|muskelaufbau|muskeln|training|trainier\\w*|aufbau|essen|mahlzeit\\w*|protein\\w*|eiwei(?:ß|ss)\\w*")
 
     private fun normalized(question: String) = question.trim().lowercase(Locale.ROOT)
 
