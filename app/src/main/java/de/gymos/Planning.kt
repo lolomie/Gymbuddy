@@ -42,8 +42,11 @@ fun Plans(stats: Analysis, vm: GymViewModel) {
     val data = stats.data
     var edit by remember { mutableStateOf<PlanDraft?>(null) }
     var catalogOpen by remember { mutableStateOf(false) }
+    var cardioFromCatalog by rememberSaveable { mutableStateOf(false) }
     var generatorOpen by remember { mutableStateOf(false) }
     Title("Training")
+    CardioQuickEntry(stats, vm)
+    CardioHistoryEntry(stats, vm)
     data.plans.firstOrNull { it.enabled != false }?.let { Hint(it.name) }
     var manage by remember { mutableStateOf(false) }
     var prep by remember { mutableStateOf(false) }
@@ -76,7 +79,6 @@ fun Plans(stats: Analysis, vm: GymViewModel) {
         Hint("Starte frei oder wähle einen Trainingsplan.")
         Primary("Freies Training starten") { vm.runAction { start() } }
     }
-    CardioQuickEntry(stats, vm)
     val otherDays = data.activeDays.sortedBy { it.weekday }.filter { it != nextDay }
     if (otherDays.isNotEmpty()) {
         TrainingDisclosure("Weitere Trainings", "${otherDays.size} Trainingstage", moreDays) { moreDays = it }
@@ -131,7 +133,11 @@ fun Plans(stats: Analysis, vm: GymViewModel) {
                 }
             }
         }
-    if (catalogOpen) Picker(data, vm, { catalogOpen = false }, select = null)
+    if (catalogOpen) Picker(data, vm, { catalogOpen = false }, openCardio = {
+        catalogOpen = false
+        cardioFromCatalog = true
+    }, select = null)
+    if (cardioFromCatalog) CardioEditor(stats, vm, close = { cardioFromCatalog = false })
     if (generatorOpen) PlanGeneratorSheet(data, vm) { generatorOpen = false }
     edit?.let { PlanEditor(it, data, vm) { edit = null } }
 }
@@ -142,6 +148,7 @@ fun Picker(
     vm: GymViewModel,
     close: () -> Unit,
     readOnly: Boolean = false,
+    openCardio: (() -> Unit)? = null,
     select: ((Exercise) -> Unit)?,
 ) {
     var search by remember { mutableStateOf("") }
@@ -163,6 +170,8 @@ fun Picker(
     var transientGears by remember(data.options.gears, readOnly) { mutableStateOf(data.options.gears) }
     val selectedGears = if (readOnly) transientGears else data.options.gears
     Sheet("Übungen", close) {
+        if (select == null && !readOnly && openCardio != null)
+            Route("Cardio / Ausdauer", "Einheit erfassen · getrennt vom Krafttraining", openCardio)
         Field("Übung oder Gerät suchen", search) {
             search = it
             family = null

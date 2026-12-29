@@ -258,7 +258,7 @@ fun ImportSheet(data: Snapshot, vm: GymViewModel, initial: String, close: () -> 
                     vm,
                     { pick = false },
                     true,
-                    {
+                    select = {
                         mapping = mapping + (m to it)
                         choose = null
                     },

@@ -95,4 +95,57 @@ class V17CardioDeviceTest {
             db.close()
         }
     }
+
+    @Test fun trainingAndStandaloneExerciseCatalogMakeCardioDiscoverable() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, GymDatabase::class.java).build()
+        val store = Store(db, context)
+        val holder = ViewModelStore()
+        try {
+            val day = LocalDate.now(store.clock)
+            runBlocking {
+                store.dao.insertExercise(catalog)
+                store.dao.save(Profile(firstDay = day.minusDays(14).toEpochDay(), setup = "done", showWeight = false))
+                store.dao.save(NotificationSettings(extra = backupFormat.encodeToString(Options(quotes = false))))
+            }
+            lateinit var vm: GymViewModel
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                val factory = object : ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST") override fun <T : ViewModel> create(modelClass: Class<T>): T = GymViewModel(store) as T
+                }
+                vm = ViewModelProvider(holder, factory)[GymViewModel::class.java]
+            }
+            compose.setContent {
+                val data by vm.data.collectAsState()
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) { GymTheme(false) { data?.let { GymScreen(it, vm) {} } } }
+            }
+            compose.waitUntil(60_000) { vm.data.value != null }
+            fun press(text: String) = compose.onNodeWithText(text).performScrollTo().performClick()
+            compose.onNodeWithText("Training").performClick()
+            compose.onNodeWithText("Cardio erfassen").assertIsDisplayed()
+            compose.onNodeWithText("Cardio-Verlauf").assertExists()
+            press("Übungsbibliothek")
+            compose.onNodeWithText("Cardio / Ausdauer").assertIsDisplayed()
+            press("Cardio / Ausdauer")
+            compose.onNodeWithText("Dauer · Minuten").assertExists()
+            press("Sportart auswählen ▾")
+            compose.onNodeWithText(CardioModality.RUN.label).performClick()
+            compose.onNodeWithText("Dauer · Minuten").performScrollTo().performTextInput("13")
+            compose.onNodeWithText("Distanz · km (optional)").performScrollTo().performTextInput("2,345")
+            press("Cardio speichern")
+            compose.waitUntil(10_000) { vm.data.value?.cardio?.size == 1 }
+            val saved = runBlocking { store.dao.read() }
+            val row = saved.cardio.single()
+            assertEquals(day.toEpochDay(), row.day); assertEquals(CardioModality.RUN.key, row.modality)
+            assertEquals(13, row.minutes); assertEquals(2345, row.distanceMeters)
+            assertTrue(saved.sessions.isEmpty()); assertTrue(saved.sets.isEmpty()); assertNull(saved.live)
+            press("Cardio-Verlauf")
+            compose.onNodeWithText("13 Min.").assertExists()
+            compose.onNodeWithText(CardioModality.RUN.label).assertExists()
+        } finally {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { holder.clear() }
+            db.close()
+        }
+    }
 }
