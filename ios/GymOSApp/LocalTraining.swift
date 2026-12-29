@@ -2,7 +2,7 @@ import Foundation
 import GymCore
 import SwiftUI
 
-// Only the confirmed free-workout path is wired to the native local store.
+// Confirmed workouts and explicit plan transactions use the native local store.
 // A load failure is fail-closed: do not create an alternate empty database.
 @MainActor
 final class LocalTrainingModel: ObservableObject {
@@ -10,6 +10,7 @@ final class LocalTrainingModel: ObservableObject {
     @Published private(set) var snapshot: GymSnapshot?
     @Published private(set) var busy = false
     @Published var failure: Failure?
+    @Published private(set) var lastCompletedSessionID: String?
     private var store: GymStore?
 
     func load() async {
@@ -47,8 +48,20 @@ final class LocalTrainingModel: ObservableObject {
         }
     }
 
-    func addSet(sessionID: String, exerciseID: String, kg: Double, reps: Int) async -> Bool {
-        guard snapshot?.live?.id == sessionID, (0.01...3000).contains(kg), kg.isFinite, (1...500).contains(reps) else {
+    func savePlan(_ draft: TrainingPlanDraft) async -> Bool {
+        await transact { data in _ = try data.saveNewInactivePlan(draft) }
+    }
+
+    func activatePlan(_ id: String, enabled: Bool) async {
+        _ = await transact { data in try data.setPlanEnabled(id, enabled: enabled) }
+    }
+
+    func startScheduled(_ id: String) async {
+        _ = await transact { data in _ = try data.startScheduledWorkout(dayID: id) }
+    }
+
+    func addSet(sessionID: String, exerciseID: String, kg: Double, reps: Int, rir: Int? = nil) async -> Bool {
+        guard snapshot?.live?.id == sessionID, (0.01...3000).contains(kg), kg.isFinite, (1...500).contains(reps), rir.map({ (0...10).contains($0) }) ?? true else {
             failure = .input; return false
         }
         return await transact { data in
@@ -67,7 +80,7 @@ final class LocalTrainingModel: ObservableObject {
                 data.sets.append(row)
                 setID = row.id
             }
-            try data.confirmWorkoutSet(id: setID, kg: kg, reps: reps)
+            try data.confirmWorkoutSet(id: setID, kg: kg, reps: reps, rir: rir)
         }
     }
 
@@ -76,10 +89,10 @@ final class LocalTrainingModel: ObservableObject {
               data.movesOf(sessionID).flatMap({ data.setsOf($0.id) }).contains(where: \.confirmed) else {
             failure = .empty; return
         }
-        _ = await transact { data in
+        if await transact({ data in
             guard data.live?.id == sessionID else { throw GymCoreError.invalid("Workout no longer active") }
             try data.finishWorkout()
-        }
+        }) { lastCompletedSessionID = sessionID }
     }
 }
 
@@ -88,12 +101,13 @@ struct TrainingLive: View {
     @Environment(\.gymPalette) private var palette
     @Environment(\.locale) private var locale
     @EnvironmentObject private var model: LocalTrainingModel
-    private enum InputField: Hashable { case weight, reps }
+    private enum InputField: Hashable { case weight, reps, reserve }
     @FocusState private var inputFocused: InputField?
     @State private var exerciseID: String?
     @State private var showCatalogue = false
     @State private var weight = ""
     @State private var reps = ""
+    @State private var reserve = ""
     let session: WorkoutSession
     let data: GymSnapshot
     var body: some View {
@@ -103,7 +117,17 @@ struct TrainingLive: View {
                 .accessibilityIdentifier("workout.active")
             ForEach(data.movesOf(session.id)) { move in
                 if let exercise = data.exercise(move.exercise) {
-                    Text(exercise.name).font(.headline)
+                    Button { exerciseID = exercise.id } label: {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(exercise.name).font(.headline)
+                            Spacer()
+                            if exerciseID == exercise.id { Image(systemName: "checkmark.circle.fill").accessibilityHidden(true) }
+                        }.frame(minHeight: 48)
+                    }.buttonStyle(.plain).foregroundStyle(palette.accent)
+                    .accessibilityAddTraits(exerciseID == exercise.id ? .isSelected : [])
+                    if data.setsOf(move.id).contains(where: { !$0.confirmed }) {
+                        GymHint(title: "\(move.goal.count) × \(move.goal.low)–\(move.goal.high) \(copy("workout.reps"))")
+                    }
                     ForEach(data.setsOf(move.id).filter(\.confirmed)) { row in
                         Label("\(row.kg.formatted(.number.locale(locale))) kg × \(row.reps)", systemImage: "checkmark.circle.fill")
                             .foregroundStyle(palette.text).accessibilityIdentifier("workout.confirmedSet")
@@ -122,15 +146,21 @@ struct TrainingLive: View {
                 Text(copy("workout.reps"))
                 TextField(copy("workout.reps"), text: $reps).keyboardType(.numberPad).textFieldStyle(.roundedBorder)
                     .focused($inputFocused, equals: .reps).accessibilityIdentifier("workout.reps")
+                Text(copy("workout.reserve"))
+                TextField(copy("workout.reserveOptional"), text: $reserve).keyboardType(.numberPad).textFieldStyle(.roundedBorder)
+                    .focused($inputFocused, equals: .reserve).accessibilityIdentifier("workout.reserve")
+                GymHint(title: copy("workout.reserveHint"))
             }
             Button(copy("workout.confirmSet")) {
                 inputFocused = nil
                 guard let exerciseID, let kg = parseWeight(weight), let count = Int(reps), (1...500).contains(count) else {
                     model.failure = .input; return
                 }
+                let parsedReserve = reserve.isEmpty ? nil : Int(reserve)
+                guard reserve.isEmpty || parsedReserve.map({ (0...10).contains($0) }) == true else { model.failure = .input; return }
                 Task {
-                    if await model.addSet(sessionID: session.id, exerciseID: exerciseID, kg: kg, reps: count) {
-                        weight = ""; reps = ""
+                    if await model.addSet(sessionID: session.id, exerciseID: exerciseID, kg: kg, reps: count, rir: parsedReserve) {
+                        weight = ""; reps = ""; reserve = ""
                     }
                 }
             }.buttonStyle(GymPrimaryStyle()).disabled(model.busy).accessibilityIdentifier("workout.confirmSet")
@@ -139,6 +169,7 @@ struct TrainingLive: View {
                 .buttonStyle(.bordered).frame(minHeight: 48).disabled(model.busy)
                 .accessibilityIdentifier("workout.finish")
         }
+        .onAppear { if exerciseID == nil { exerciseID = data.movesOf(session.id).first?.exercise } }
         .sheet(isPresented: $showCatalogue) {
             NavigationStack {
                 ExerciseSelection(exercises: data.exercises) { exercise in exerciseID = exercise.id; showCatalogue = false }
@@ -198,6 +229,9 @@ struct WorkoutHistory: View {
                         Text(session.name).font(.headline)
                         Text(Date(timeIntervalSince1970: Double(session.start) / 1000).formatted(.dateTime.year().month().day().locale(locale)))
                         Text("\(copy("workout.volume")): \(GymMetrics.completedSessionVolume(data, sessionID: session.id).formatted(.number.locale(locale))) kg")
+                        if let review = data.reviewCompletedSession(session.id) {
+                            DisclosureGroup(copy("review.details")) { ReviewDetails(review: review, data: data) }
+                        }
                     }.accessibilityIdentifier("workout.historyEntry")
                 }
             }

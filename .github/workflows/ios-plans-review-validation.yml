@@ -1,0 +1,61 @@
+name: iOS plans and review validation
+
+on:
+  push:
+    branches: [ios-ui-plans-review-20261229]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios-plans-review-validation.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  swift-and-simulator:
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Native domain tests
+        run: swift test --package-path ios/GymCore
+      - name: Generate unsigned simulator project
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          cd ios
+          xcodegen generate --spec project.yml
+      - name: Select an available iPhone simulator
+        id: simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          available = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'devices', 'available', '-j']))['devices']
+          for runtime in sorted(available, key=lambda x: tuple(int(n) for n in re.findall(r'\d+', x)), reverse=True):
+              if '.iOS-' not in runtime:
+                  continue
+              devices = [d for d in available[runtime] if d.get('isAvailable', False) and d['name'].startswith('iPhone')]
+              if devices:
+                  with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+                      out.write('udid=' + devices[0]['udid'] + '\n')
+                  break
+          else:
+              raise SystemExit('No available iPhone simulator')
+          PY
+      - name: Build and verify local workout and plan on iPhone simulator
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          xcodebuild -project ios/GymOS.xcodeproj -scheme GymOS \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
+            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO \
+            -only-testing:GymOSUITests/GymOSUITests/testLocalWorkoutPersistence \
+            -only-testing:GymOSUITests/GymOSUITests/testPlanDraftSaveAndExplicitActivation test

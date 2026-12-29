@@ -35,6 +35,7 @@ final class GymOSUITests: XCTestCase {
         app.tabBars.buttons["Training"].tap()
         let start = app.buttons["workout.start"]
         XCTAssertTrue(start.waitForExistence(timeout: 20))
+        for _ in 0..<4 where !start.isHittable { app.swipeUp() }
         start.tap()
         XCTAssertTrue(app.staticTexts["workout.active"].waitForExistence(timeout: 5))
         app.buttons["workout.chooseExercise"].tap()
@@ -49,14 +50,47 @@ final class GymOSUITests: XCTestCase {
         reps.tap(); reps.typeText("8")
         let done = app.buttons["Done"].firstMatch
         if done.exists && done.isHittable { done.tap() }
-        app.buttons["workout.confirmSet"].tap()
+        let confirm = app.buttons["workout.confirmSet"]
+        for _ in 0..<4 where !confirm.isHittable { app.swipeUp() }
+        confirm.tap()
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "workout.confirmedSet").firstMatch.waitForExistence(timeout: 5))
-        app.buttons["workout.finish"].tap()
-        XCTAssertTrue(start.waitForExistence(timeout: 5))
+        let finish = app.buttons["workout.finish"]
+        for _ in 0..<4 where !finish.isHittable { app.swipeUp() }
+        finish.tap()
+        XCTAssertTrue(app.staticTexts["review.volume"].waitForExistence(timeout: 5))
         app.tabBars.buttons["Progress"].tap()
         XCTAssertTrue(app.staticTexts["Volume: 500 kg"].firstMatch.waitForExistence(timeout: 5))
         app.terminate(); app.launch(); app.tabBars.buttons["Progress"].tap()
         XCTAssertTrue(app.staticTexts["Volume: 500 kg"].firstMatch.waitForExistence(timeout: 15))
+    }
+
+    func testPlanDraftSaveAndExplicitActivation() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-gym.ios.language", "en"]
+        app.launch(); app.tabBars.buttons["Training"].tap()
+        let create = app.buttons["plan.create"]
+        XCTAssertTrue(create.waitForExistence(timeout: 20)); create.tap()
+        let name = app.textFields["plan.name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5)); name.tap(); name.typeText("Synthetic plan")
+        let day = app.textFields["plan.dayName.0"]
+        day.tap(); day.typeText("Push")
+        app.buttons["plan.addExercise.0"].tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5)); search.tap(); search.typeText("Bankdrücken")
+        let exercise = app.buttons["workout.exercise.base-0-0"]
+        XCTAssertTrue(exercise.waitForExistence(timeout: 5)); exercise.tap()
+        let save = app.buttons["plan.saveInactive"]
+        for _ in 0..<4 where !save.isHittable { app.swipeUp() }
+        XCTAssertTrue(save.isEnabled); save.tap()
+        let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "plan.row.")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Inactive"].exists)
+        row.tap()
+        let activation = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "plan.activation.")).firstMatch
+        XCTAssertTrue(activation.waitForExistence(timeout: 5)); activation.tap()
+        XCTAssertTrue(app.staticTexts["Active"].waitForExistence(timeout: 5))
+        app.terminate(); app.launch(); app.tabBars.buttons["Training"].tap()
+        XCTAssertTrue(app.staticTexts["Active"].waitForExistence(timeout: 15))
     }
 
     func testGermanLargeTextRoute() {

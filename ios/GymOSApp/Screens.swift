@@ -141,11 +141,20 @@ struct TrainingPreview: View {
                 if let session = data.live {
                     TrainingLive(session: session, data: data).id(session.id)
                 } else {
+                    if let last = model.lastCompletedSessionID, let review = data.reviewCompletedSession(last) {
+                        CompletedReviewCard(review: review, data: data)
+                    }
+                    LocalPlansView(data: data)
                     GymCard {
                         Text(copy("workout.free")).font(.headline).accessibilityAddTraits(.isHeader)
                         GymHint(title: copy("workout.freeHint"))
-                        Button(copy("workout.start")) { Task { await model.start(named: copy("workout.free")) } }
-                            .buttonStyle(GymPrimaryStyle()).disabled(model.busy).accessibilityIdentifier("workout.start")
+                        if data.scheduledPlanDays(on: Date()).isEmpty {
+                            Button(copy("workout.start")) { Task { await model.start(named: copy("workout.free")) } }
+                                .buttonStyle(GymPrimaryStyle()).disabled(model.busy).accessibilityIdentifier("workout.start")
+                        } else {
+                            Button(copy("workout.start")) { Task { await model.start(named: copy("workout.free")) } }
+                                .buttonStyle(.bordered).frame(minHeight: 48).disabled(model.busy).accessibilityIdentifier("workout.start")
+                        }
                     }
                 }
                 WorkoutHistory(data: data)
@@ -160,13 +169,13 @@ struct TrainingPreview: View {
             if let failure = model.failure, failure != .load {
                 GymCard { Text(copy("error.\(failure.rawValue)")) }
             }
-            GymFeatureNotice(title: copy("training.plans"), detail: copy("training.plans.detail"), icon: "list.bullet.rectangle")
             GymFeatureNotice(title: copy("training.session"), detail: copy("training.session.detail"), icon: "timer")
         }
     }
 }
 
 struct CoachPreview: View {
+    @EnvironmentObject private var model: LocalTrainingModel
     @Environment(\.gymCopy) private var copy
     @Environment(\.gymPalette) private var palette
     var body: some View {
@@ -177,6 +186,8 @@ struct CoachPreview: View {
                 Text(copy("coach.heading")).font(.title2.weight(.black)).accessibilityAddTraits(.isHeader)
                 GymHint(title: copy("coach.detail"))
             }
+            if let data = model.snapshot, let last = data.history.first, let review = data.reviewCompletedSession(last.id) { CompletedReviewCard(review: review, data: data) }
+            else { GymHint(title: copy("review.empty")) }
             GymFeatureNotice(title: copy("coach.ask"), detail: copy("coach.ask.detail"), icon: "bubble.left.and.bubble.right")
             GymFeatureNotice(title: copy("coach.review"), detail: copy("coach.review.detail"), icon: "calendar")
         }
