@@ -19,16 +19,15 @@ val localConfig = Properties().apply {
     if (file.isFile) file.inputStream().use { load(it) }
 }
 val coachUrl = localConfig.getProperty("coachUrl", "").trim()
-val coachSecret = localConfig.getProperty("coachAppSecret", "").trim()
-val coachConfigured = coachUrl.isNotEmpty() || coachSecret.isNotEmpty()
+require(localConfig.getProperty("coachAppSecret", "").isBlank()) {
+    "coachAppSecret aus local.properties entfernen. Persönlichen Testzugang in der App erzeugen."
+}
+val coachConfigured = coachUrl.isNotEmpty()
 if (coachConfigured) {
     val uri = runCatching { URI(coachUrl) }.getOrNull()
     require(uri?.scheme == "https" && uri.host != null && uri.userInfo == null &&
         uri.rawQuery == null && uri.rawFragment == null && uri.port in listOf(-1, 443)) {
         "coachUrl muss eine HTTPS-Endpunkt-URL ohne Zugangsdaten, Query oder Fragment sein."
-    }
-    require(coachSecret.isNotEmpty() && coachSecret.all { it in '!'..'~' }) {
-        "coachAppSecret muss als nichtleerer HTTP-Token in local.properties stehen."
     }
 }
 
@@ -53,12 +52,10 @@ android {
         getByName("debug") {
             buildConfigField("String", "CREW_URL", javaString(crewUrl))
             buildConfigField("String", "COACH_URL", javaString(coachUrl))
-            buildConfigField("String", "COACH_APP_SECRET", javaString(coachSecret))
         }
         getByName("release") {
             buildConfigField("String", "CREW_URL", javaString(""))
             buildConfigField("String", "COACH_URL", javaString(""))
-            buildConfigField("String", "COACH_APP_SECRET", javaString(""))
         }
     }
     namespace = "de.gymos"
@@ -67,7 +64,7 @@ android {
         applicationId = "de.gymos"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
+        versionCode = 10
         versionName = "5.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -213,10 +213,34 @@ fun Settings(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit, close: 
                         val onlineCoach by vm.onlineCoachEnabled.collectAsState()
                         Label("Coach")
                         if (onlineCoachConfigured) {
-                            Toggle("KI-Coach (Online)", onlineCoach, vm::setOnlineCoach)
-                            Hint(
-                                "Bei Bilanz und Satzvergleich kann dein KI-Endpunkt ausgewählte Übungs- und Satzwerte erhalten."
-                            )
+                            val fingerprint by vm.coachFingerprint.collectAsState()
+                            val busy by vm.coachAccessBusy.collectAsState()
+                            Hint("Persönlicher Entwicklertest · CREW bleibt getrennt. Standardmäßig lokal.")
+                            if (fingerprint == null) {
+                                Button(onClick = vm::makeCoachAccess, enabled = !busy) {
+                                    Text("Persönlichen Zugang erzeugen")
+                                }
+                            } else {
+                                val code = checkNotNull(fingerprint)
+                                OutlinedButton(
+                                    onClick = {
+                                        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("GYM.OS Freischaltcode", code))
+                                        notice = "Freischaltcode kopiert. Es ist nur der öffentliche Fingerabdruck, kein Zugangsschlüssel."
+                                    },
+                                    enabled = !busy,
+                                ) { Text("Freischaltcode kopieren") }
+                                Hint("Code einmalig dem Endpunktbesitzer zur Freigabe geben. Der geheime Schlüssel bleibt auf dem Gerät.")
+                                ListItem(
+                                    headlineContent = { Text("KI-Coach (Online-Test)") },
+                                    supportingContent = { Text(if (busy) "Zugang wird geprüft" else if (onlineCoach) "Aktiv" else "Aus") },
+                                    trailingContent = {
+                                        Switch(checked = onlineCoach, onCheckedChange = vm::setOnlineCoach, enabled = !busy)
+                                    },
+                                )
+                                Hint("Bei Bilanz und Satzvergleich werden ausgewählte Übungs- und Satzwerte gesendet. Keine Notizen, Namen oder Körpermesswerte.")
+                                if (!busy) Confirm("Gerätezugang entfernen", "Den persönlichen Gerätezugang lokal löschen? Zur erneuten Nutzung ist ein neuer Freischaltcode nötig.", vm::removeCoachAccess)
+                            }
                         } else {
                             ListItem(
                                 headlineContent = { Text("KI-Coach (Online)") },
@@ -328,7 +352,7 @@ fun Settings(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit, close: 
                                 "Alle Trainings, Ziele, Messwerte, Notizen und Einstellungen endgültig löschen?",
                             ) {
                                 vm.runAction(close) {
-                                    context.preferences.edit { it.remove(onlineCoachKey) }
+                                    vm.forgetCoachAccess()
                                     restore(Snapshot(exercises = catalog))
                                 }
                             }

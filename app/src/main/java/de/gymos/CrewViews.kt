@@ -1,7 +1,15 @@
 package de.gymos
 
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
 import android.net.Uri
 import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -232,7 +240,9 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
                         val active = week.getInt("total") - week.getInt("rest")
                         if (active > 0)
                             Heading("${week.getInt("done")} von $active Zielen erreicht")
+                        if (active > 0) Hint("${active - week.getInt("done")} noch offen")
                         Hint("Letzte Freigabe je Freund · ${week.getInt("rest")} Erholungswochen")
+                        Hint("Nur freiwillig geteilte Zielmeldungen, keine Auswertung privater Trainings.")
                     }
                 }
             }
@@ -287,7 +297,8 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
                                 else -> emptyList()
                             }
                         actions.forEach { x -> TextButton({ act("reply", x) }) { Text(x) } }
-                        if (kind == "date")
+                        if (kind == "date") {
+                            Hint("Öffnet einen Kalenderentwurf. Prüfe, ob der Termin bereits gespeichert ist.")
                             Action("Im Kalender öffnen") {
                                 val start = OffsetDateTime.parse(body).toInstant().toEpochMilli()
                                 c.launchExternal(
@@ -301,6 +312,7 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
                                     vm,
                                 )
                             }
+                        }
                         Confirm("Melden", "Beitrag zur Prüfung melden?") {
                             act("report", "Unangemessener Beitrag")
                         }
@@ -314,7 +326,7 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
         }
         if (!state.busy && tab != "Profil") Action("Aktualisieren") { client.run("feed") }
     }
-    target?.let { audience -> Composer(a, audience, client) { target = null } }
+    target?.let { audience -> Composer(a, audience, client, vm) { target = null } }
     plan?.let { raw -> ImportSheet(a.data, vm, raw) { plan = null } }
     state.picture
         ?.takeIf { tick < state.expires }
@@ -326,7 +338,7 @@ private fun CrewPanel(a: Analysis, vm: GymViewModel, close: () -> Unit) {
 }
 
 @Composable
-private fun Composer(a: Analysis, to: JSONObject, client: CrewClient, close: () -> Unit) {
+private fun Composer(a: Analysis, to: JSONObject, client: CrewClient, vm: GymViewModel, close: () -> Unit) {
     val c = LocalContext.current
     val scope = rememberCoroutineScope()
     val state by client.state.collectAsState()
@@ -336,6 +348,7 @@ private fun Composer(a: Analysis, to: JSONObject, client: CrewClient, close: () 
     var selection by remember(kind) { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     var decoding by remember { mutableStateOf(false) }
+    var sharing by remember { mutableStateOf(false) }
     val temp = remember { File(c.cacheDir, "sharing/${uid()}.jpg") }
     DisposableEffect(Unit) { onDispose { temp.delete() } }
     fun prepare(uri: Uri) {
@@ -432,13 +445,20 @@ private fun Composer(a: Analysis, to: JSONObject, client: CrewClient, close: () 
                 Field("Ortszeit · JJJJ-MM-TT HH:MM", selection) { selection = it.take(16) }
                 body =
                     runCatching {
-                            LocalDateTime.parse(selection.replace(' ', 'T'))
-                                .atZone(a.zone)
-                                .toOffsetDateTime()
-                                .toString()
+                            val date = LocalDateTime.parse(selection.replace(' ', 'T'))
+                            // Avoid silently shifting unavailable daylight-saving
+                            // times or choosing one of two ambiguous offsets.
+                            val offset = a.zone.rules.getValidOffsets(date).single()
+                            val proposed = date.atOffset(offset)
+                            val now = Instant.now()
+                            require(proposed.toInstant() > now &&
+                                proposed.toInstant() < now.plusSeconds(30 * 86400L))
+                            proposed.toString()
                         }
                         .getOrDefault("")
                 Hint("Innerhalb der nächsten 30 Tage · " + a.zone.id)
+                if (selection.length == 16 && body.isBlank())
+                    Hint("Bitte gültige, eindeutige Ortszeit in den nächsten 30 Tagen wählen.")
             }
             "Plan" -> {
                 Hint("Prüfe Namen und Übungsvarianten vor der Freigabe.")
@@ -496,6 +516,58 @@ private fun Composer(a: Analysis, to: JSONObject, client: CrewClient, close: () 
                 Label("Vorschau")
                 Text(body)
             }
+        if (kind == "Karte" && body.isNotBlank() && body.length <= 300) {
+            // The preview and exported image contain only the fields explicitly
+            // selected above. Never include CREW recipients or account data.
+            var card by remember(body) { mutableStateOf<Bitmap?>(null) }
+            Action("Externe Bildkarte ansehen") {
+                card = renderCrewCard(body)
+            }
+            card?.let { bitmap ->
+                Panel {
+                    Image(bitmap.asImageBitmap(), "Bildkarte mit ausgewählten Angaben",
+                        Modifier.fillMaxWidth().heightIn(max = 360.dp))
+                    Hint("Außerhalb von CREW teilen. Andere Apps können das Bild behalten; es gibt keine Ablauf- oder Rückholgarantie.")
+                    Primary("Bild extern teilen", !sharing) {
+                        sharing = true
+                        scope.launch {
+                            try {
+                                val uri = withContext(Dispatchers.IO) {
+                                    val dir = File(c.cacheDir, "sharing").apply { mkdirs() }
+                                    dir.listFiles()?.filter {
+                                        it.name.startsWith("crew-card-") &&
+                                            System.currentTimeMillis() - it.lastModified() > 86400000
+                                    }?.forEach { it.delete() }
+                                    val file = File(dir, "crew-card-${uid()}.png")
+                                    try {
+                                        file.outputStream().use {
+                                            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+                                        }
+                                        FileProvider.getUriForFile(c, "de.gymos.files", file)
+                                    } catch (e: Exception) {
+                                        file.delete()
+                                        throw e
+                                    }
+                                }
+                                c.launchExternal(Intent.createChooser(
+                                    Intent(Intent.ACTION_SEND).setType("image/png")
+                                        .putExtra(Intent.EXTRA_STREAM, uri)
+                                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                                    "Karte teilen"), vm)
+                                card = null
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                error = "Bildkarte konnte nicht geteilt werden."
+                            } finally {
+                                sharing = false
+                            }
+                        }
+                    }
+                    Action("Vorschau schließen") { card = null }
+                }
+            }
+        }
         if (error.isNotBlank() || state.error.isNotBlank()) Hint(error.ifBlank { state.error })
         val id = remember(kind, body, image) { uid() }
         if (kind != "Foto" && body.length > 300 && kind != "Plan") Hint("Wähle weniger Angaben.")
@@ -512,5 +584,39 @@ private fun Composer(a: Analysis, to: JSONObject, client: CrewClient, close: () 
             if (kind == "Foto") req.put("image", image)
             client.run("publish", req) { close() }
         }
+    }
+}
+
+/** Local image rendering: no server access, recipient metadata or implicit fields. */
+private fun renderCrewCard(selectedText: String): Bitmap {
+    val width = 1080
+    val accent = Color.rgb(216, 248, 114)
+    val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textSize = 58f
+        typeface = Typeface.DEFAULT_BOLD
+    }
+    val layout = StaticLayout.Builder.obtain(selectedText, 0, selectedText.length, paint, 896)
+        .setLineSpacing(16f, 1f)
+        .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+        .build()
+    val height = maxOf(800, 360 + layout.height)
+    return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { bitmap ->
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(Color.rgb(12, 16, 13))
+        val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = accent
+            typeface = Typeface.DEFAULT_BOLD
+            textSize = 64f
+        }
+        canvas.drawText("GYM.OS  /  CREW", 72f, 125f, label)
+        label.textSize = 34f
+        canvas.drawText("MEIN TRAINING", 72f, 200f, label)
+        label.color = Color.rgb(28, 37, 29)
+        canvas.drawRoundRect(64f, 240f, 1016f, (height - 72).toFloat(), 32f, 32f, label)
+        canvas.save()
+        canvas.translate(92f, 280f)
+        layout.draw(canvas)
+        canvas.restore()
     }
 }

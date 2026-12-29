@@ -66,7 +66,7 @@ object Storage {
             .build()
 }
 
-internal val onlineCoachKey = booleanPreferencesKey("onlineCoach")
+internal val onlineCoachKey = booleanPreferencesKey("onlineCoachOwnerV1")
 
 @HiltViewModel
 class GymViewModel @Inject constructor(val store: Store) : ViewModel() {
@@ -80,14 +80,88 @@ class GymViewModel @Inject constructor(val store: Store) : ViewModel() {
             .catch { message.value = "Datenbank konnte nicht geladen werden." }
             .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    val onlineCoachEnabled =
-        store.context.preferences.data
-            .map { onlineCoachConfigured && it[onlineCoachKey] == true }
-            .catch { if (it is java.io.IOException) emit(false) else throw it }
-            .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    private val coachAccess = CoachOwnerAccess(store.context)
+    val coachFingerprint = coachAccess.fingerprint
+    val coachAccessBusy = MutableStateFlow(false)
 
-    fun setOnlineCoach(enabled: Boolean) = runAction {
-        context.preferences.edit { it[onlineCoachKey] = enabled && onlineCoachConfigured }
+    init {
+        if (onlineCoachConfigured) viewModelScope.launch { coachAccess.reload() }
+    }
+
+    val onlineCoachEnabled = combine(store.context.preferences.data, coachFingerprint) { prefs, fingerprint ->
+        onlineCoachConfigured && fingerprint != null && prefs[onlineCoachKey] == true
+    }.catch { if (it is java.io.IOException) emit(false) else throw it }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    internal fun personalCoachEngine() = configuredOnlineCoach(coachAccess)
+
+    fun makeCoachAccess() {
+        if (!onlineCoachConfigured || coachAccessBusy.value) return
+        coachAccessBusy.value = true
+        viewModelScope.launch {
+            try {
+                store.context.preferences.edit { it[onlineCoachKey] = false }
+                coachAccess.create()
+                message.value = "Persönlichen Freischaltcode kopieren und beim Besitzer des Endpunkts freigeben lassen."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                message.value = "Kein sicherer Geräteschlüssel verfügbar. Der lokale Coach bleibt aktiv."
+            } finally {
+                coachAccessBusy.value = false
+            }
+        }
+    }
+
+    fun setOnlineCoach(enabled: Boolean) {
+        if (coachAccessBusy.value) return
+        coachAccessBusy.value = true
+        viewModelScope.launch {
+            try {
+                if (!enabled) {
+                    store.context.preferences.edit { it[onlineCoachKey] = false }
+                    return@launch
+                }
+                val fingerprint = coachFingerprint.value
+                val token = if (onlineCoachConfigured) coachAccess.token() else null
+                val verified = token != null && CoachHttps(BuildConfig.COACH_URL, token).verifyOwner()
+                val ready = verified && fingerprint != null && fingerprint == coachFingerprint.value
+                store.context.preferences.edit { it[onlineCoachKey] = ready }
+                if (!ready) message.value = "Persönlicher Testzugang noch nicht freigegeben oder nicht erreichbar. Lokal weiter."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                store.context.preferences.edit { it[onlineCoachKey] = false }
+                message.value = "Persönlicher Testzugang nicht erreichbar. Lokal weiter."
+            } finally {
+                coachAccessBusy.value = false
+            }
+        }
+    }
+
+    internal suspend fun forgetCoachAccess() {
+        store.context.preferences.edit {
+            it.remove(onlineCoachKey)
+            it.remove(booleanPreferencesKey("onlineCoach"))
+        }
+        coachAccess.forget()
+    }
+
+    fun removeCoachAccess() {
+        if (coachAccessBusy.value) return
+        coachAccessBusy.value = true
+        viewModelScope.launch {
+            try {
+                forgetCoachAccess()
+                message.value = "Gerätezugang entfernt. Der lokale Coach bleibt aktiv."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                message.value = "Gerätezugang konnte nicht vollständig entfernt werden."
+            } finally {
+                coachAccessBusy.value = false
+            }
+        }
     }
 
     fun exportBackup(uri: android.net.Uri?) {

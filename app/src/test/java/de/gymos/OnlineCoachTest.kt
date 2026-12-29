@@ -116,6 +116,35 @@ class OnlineCoachTest {
         )
     }
 
+    @Test
+    fun ownerCredentialIsRandomAndHasOnlyPublicFingerprint() {
+        val first = OwnerCoachCredential.create()
+        val second = OwnerCoachCredential.create()
+        assertTrue(OwnerCoachCredential.valid(first))
+        assertNotEquals(first, second)
+        val hash = OwnerCoachCredential.fingerprint(first)
+        assertTrue(hash.matches(Regex("[0-9a-f]{64}")))
+        assertEquals(hash, OwnerCoachCredential.fingerprint(first))
+        assertFalse(OwnerCoachCredential.valid(hash))
+    }
+
+    @Test
+    fun ownerVerificationRequiresExplicitAuthorizedResponse() = runBlocking {
+        fun client(code: Int, json: String) = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            assertEquals("POST", request.method)
+            assertEquals("Bearer local-fixture", request.header("Authorization"))
+            val body = Buffer()
+            checkNotNull(request.body).writeTo(body)
+            assertEquals("""{"verify":true}""", body.readUtf8())
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code)
+                .message("Fixture").body(json.toResponseBody()).build()
+        }.build()
+        assertTrue(CoachHttps("https://example.invalid", "local-fixture", client(200, """{"authorized":true}""")).verifyOwner())
+        assertFalse(CoachHttps("https://example.invalid", "local-fixture", client(401, "{}")).verifyOwner())
+        assertFalse(CoachHttps("https://example.invalid", "local-fixture", client(200, """{"authorized":false}""")).verifyOwner())
+    }
+
     private fun testEngine(code: Int, json: String): CoachAnswerEngine {
         val client =
             OkHttpClient.Builder()

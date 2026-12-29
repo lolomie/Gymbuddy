@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from fastapi.testclient import TestClient
 from PIL import Image
 import unittest
+import subprocess,sys
 from unittest.mock import patch
 import server
 
@@ -176,3 +177,45 @@ class CrewTests(unittest.TestCase):
         self.assertEqual(call(c,'feed')['week']['rest'],1)
         call(b,'block',other=pid(a))
         self.assertEqual(call(b,'feed')['week']['total'],0)
+
+    def test_request_limits_include_rejected_calls(self):
+        with patch.object(server.time,'time',return_value=1800000000):
+            a=login('A')
+            for _ in range(45):
+                call(a,'media',403,post='missing')
+            call(a,'feed',429)
+        with patch.object(server.time,'time',return_value=1800000060):
+            self.assertEqual(call(a,'feed')['name'],'A')
+
+    def test_login_attempt_limit_and_no_store(self):
+        with patch.object(server.time,'time',return_value=1800000000):
+            for _ in range(45):
+                call('','login',401,code='invalid',name='Test')
+            call('','login',429,code='invalid',name='Test')
+        client=TestClient(server.app)
+        for response in (client.post('/v1',json={'op':'feed'}),client.get('/missing')):
+            self.assertEqual(response.headers['Cache-Control'],'no-store')
+
+    def test_expired_photos_worker_without_user_activity(self):
+        a,b=map(login,'AB')
+        connect(a,b)
+        post=call(a,'publish',kind='snap',other=pid(b),image=photo())['id']
+        with server.tx() as db:
+            db.execute('update post set expires=0 where id=?',(post,))
+            self.assertIsNotNone(db.execute('select 1 from media where post=?',(post,)).fetchone())
+        subprocess.run([sys.executable,str(server.Path(__file__).with_name('worker.py'))],
+                       check=True,env={**os.environ,'CREW_ENABLED':'0'})
+        with server.tx() as db:
+            self.assertIsNone(db.execute('select 1 from media where post=?',(post,)).fetchone())
+            self.assertIsNone(db.execute('select 1 from recipient where post=?',(post,)).fetchone())
+
+    def test_disabled_worker_no_push(self):
+        import worker
+        a,b=map(login,'AB')
+        connect(a,b)
+        call(b,'device',token='local-test',zone='UTC',start=0,end=0)
+        call(a,'publish',kind='push',other=pid(b),body='💪')
+        sent=[]
+        with patch.dict(os.environ,CREW_ENABLED='0'):
+            self.assertFalse(worker.dispatch(sent.append))
+        self.assertEqual(sent,[])

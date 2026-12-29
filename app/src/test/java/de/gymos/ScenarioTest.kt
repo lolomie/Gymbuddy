@@ -203,6 +203,8 @@ class ScenarioTest {
                 zone,
             )
         )
+        val sameDay = values.last().copy(session = values.last().session.copy(start = values[2].session.start + 1))
+        assertNull(strengthForecast(values.dropLast(1) + sameDay, zone))
         val other = values.last().copy(sets = values.last().sets.map { it.copy(kg = 65.0) })
         assertNull(strengthForecast(values.dropLast(1) + other, zone))
         assertNull(

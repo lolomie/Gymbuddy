@@ -281,32 +281,53 @@ fun Analysis.reading(result: WorkoutSession? = null, category: Int = category(re
         page.drop(1 + style * 5).take(4) +
             if (legacy != null && style != 0) legacy.take(10).drop((style - 1) * 5).take(5)
             else emptyList()
-    val used = past.takeLast(3).map { it.substringAfterLast(':') }
-    val choice =
-        past
-            .lastOrNull()
-            ?.takeIf { it.startsWith("$stamp:") }
-            ?.substringAfterLast(':')
-            ?.toIntOrNull()
-            ?.takeIf { it in pool.indices }
-            ?: pool.indices
-                .filter { it.toString() !in used }
-                .sortedByDescending {
-                    (if (o.memory) o.taste["$key-$it"] ?: 0 else 0) * 20 +
-                        (seed % pool.size + it) % pool.size
-                }
-                .first()
     val longPool =
         listOf(page[5 + style * 5]) +
             if (style != 0 && legacy != null) listOf(legacy[9 + style]) else emptyList()
-    val longChoice = (seed / 3) % longPool.size
+    // Pool offsets are only stable within one style. Persist the actual style + short/long
+    // entry so Mix cannot mistake a Beast quote for a Strategist quote. Legacy integer
+    // offsets remain readable for fixed profiles, preserving previous preferences.
+    fun tokenAt(short: Int, long: Int) = "${style}.${long}.${short}"
+    fun parse(value: String): Pair<Int, Int>? {
+        val fields = value.substringAfterLast(':').split('.')
+        if (fields.size == 3 && fields[0].toIntOrNull() == style) {
+            val short = fields[2].toIntOrNull()
+            val long = fields[1].toIntOrNull()
+            if (short != null && long != null && short in pool.indices && long in longPool.indices)
+                return short to long
+        }
+        if (fields.size == 1 && o.persona != "Mix") {
+            val short = fields[0].toIntOrNull()
+            if (short != null && short in pool.indices) return short to -1
+        }
+        return null
+    }
+    val same = past.lastOrNull { it.startsWith("$stamp:") }?.let(::parse)
+    val used = past.takeLast(3).mapNotNull { parse(it)?.first }.toSet()
+    val choices = pool.indices.filterNot { it in used }.ifEmpty { pool.indices.toList() }
+    val choice = same?.first ?: choices.maxBy { index ->
+        val rating = if (o.memory) {
+            // New preference key is entry identity, not current long-reading choice.
+            o.taste["$key-$style.$index"] ?: o.taste["$key-$index"]?.takeIf { o.persona != "Mix" } ?: 0
+        } else 0
+        rating * 20 + (seed % pool.size + index) % pool.size
+    }
+    val previousLong = past.asReversed().firstNotNullOfOrNull { parse(it)?.second?.takeIf { id -> id >= 0 } }
+    val longChoices = longPool.indices.filterNot { it == previousLong }.ifEmpty { longPool.indices.toList() }
+    val longChoice = same?.second?.takeIf { it >= 0 } ?: longChoices[(seed / 3) % longChoices.size]
     val title =
         when (o.intensity) {
             "Intensiv" -> page.first().uppercase()
             "Mild" -> "Dein Impuls"
             else -> page.first()
         }
-    return Reading(category, key, "$stamp:$choice", title, pool[choice], longPool[longChoice])
+    return Reading(category, key, "$stamp:${tokenAt(choice, longChoice)}", title, pool[choice], longPool[longChoice])
+}
+
+// Feedback remains about the short entry regardless of which long reading accompanied it.
+fun Reading.preferenceKey(): String {
+    val fields = token.substringAfterLast(':').split('.')
+    return if (fields.size == 3) "$key-${fields[0]}.${fields[2]}" else "$key-${fields.last()}"
 }
 
 fun Analysis.voice(r: Reading = reading()): Impulse {

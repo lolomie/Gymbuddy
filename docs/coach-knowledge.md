@@ -1,6 +1,6 @@
 # Coach 5.0 · von der Frage zum Beleg
 
-Die App berechnet Antworten lokal. Es gibt keinen externen KI-Aufruf. Keine Diagnose, keine automatische Laständerung und keine Schätzung von Muskelwachstum aus dem Trainingsvolumen.
+Die App berechnet Antworten standardmäßig lokal. Der separate persönliche Debug-Entwicklertest kann nach Freigabe und ausdrücklicher Zustimmung ergänzende KI-Erklärungen abrufen. Keine Diagnose, keine automatische Laständerung und keine Schätzung von Muskelwachstum aus dem Trainingsvolumen.
 
 ## Fragen stellen
 
@@ -30,21 +30,26 @@ Beast, Strategist, Mentor oder Mix wählen. Alte Stile Direkt, Sachlich und Ruhi
 
 ## Optionaler KI-Coach über einen eigenen Endpunkt
 
-Für einen privaten Debug-Build die beiden Werte in der Git-ignorierten Datei
-`local.properties` im Projektstamm ergänzen.
+Für einen privaten Entwickler-Debug-Build ausschließlich die nichtgeheime URL in
+`local.properties` im Projektstamm ergänzen:
 
 ```properties
-coachUrl=https://DEIN-PROJEKT.vercel.app/api/coach
-coachAppSecret=DEIN_BESCHRAENKTER_APP_TOKEN
+coachUrl=https://gym-os-coach.vercel.app/api/coach
 ```
 
-Danach `./gradlew assembleDebug` ausführen und unter Einstellungen → Darstellung im Bereich
-„Coach“ den Schalter „KI-Coach (Online)“ aktivieren. Die Zustimmung ist beim
-ersten Start aus und bleibt auf dem Gerät. Sie wird beim Löschen aller Daten
-zurückgesetzt und ist kein Teil des Backups.
+Kein `coachAppSecret` und keine Anbieter-API-Schlüssel in der APK, in BuildConfig,
+in local.properties oder im CI-Build. Unter Einstellungen → Darstellung → Coach
+„Persönlichen Zugang erzeugen“ wählen. Das Gerät erzeugt ein zufälliges
+256-Bit-Credential und verschlüsselt es mit Android Keystore AES-GCM in einem
+vom Backup ausgeschlossenen internen Ordner. Nur der SHA-256-Fingerabdruck wird angezeigt
+und kann kopiert werden. Der Endpunktbesitzer registriert genau diesen
+Fingerabdruck serverseitig. Nach Freigabe lässt sich der Schalter aktivieren;
+die App prüft die Anmeldung ohne Modellaufruf. Der Test ist standardmäßig aus,
+kein Teil der Sicherung und unabhängig von CREW. Beim Zurücksetzen aller Daten
+wird der Gerätezugang entfernt.
 
 Der Endpunkt nimmt `POST` mit `Content-Type: application/json` sowie
-`Authorization: Bearer <coachAppSecret>` an. Der Request enthält ausschließlich
+`Authorization: Bearer <persönliches Geräte-Credential>` an. Der Request enthält ausschließlich
 `question`, `facts` und `style`. Die Frage wird aus dem lokal erkannten
 Anliegen und Zeitraum formuliert. Beispiele sind eine Trainingsbilanz und ein
 Vergleich der Wiederholungsleistung. `facts` enthält `efforts` mit
@@ -57,11 +62,16 @@ Freitext, Körpermesswerte, Health-Connect-Daten, Notizen und IDs bleiben lokal.
 
 Der Server antwortet mit HTTP 200 und JSON im Format
 `{"answer":"Kurze Einordnung auf Deutsch."}`. Der Text ergänzt die sichtbare
-lokale Antwort und darf nur die vorhandenen Fakten einordnen. Der Server sollte
-den App-Token prüfen, Anfragen begrenzen und Modellzugangsdaten in seinen eigenen
-Umgebungsvariablen halten. Ein in BuildConfig eingebetteter App-Token lässt sich
-aus der Debug-APK auslesen. Verwende deshalb einen separat widerrufbaren, eng
-begrenzten Token und teile die konfigurierte APK nur privat.
+lokale Antwort und darf nur die vorhandenen Fakten einordnen. Der neue Endpunkt nimmt ausschließlich den registrierten Credential-Fingerabdruck an
+(`COACH_OWNER_TOKEN_SHA256`). Ohne gültige Registrierung und
+`COACH_CLOUD_TEST_ENABLED=true` bleibt er gesperrt. Schlüsselrotation und das
+Deaktivieren des Testschalters sind serverseitig möglich. Modellzugangsdaten
+bleiben serverseitig. Vor einer Öffnung der Produktions-URL muss das
+kostenlose Kontingent geprüft und ein Rate-Limit aktiviert sein. Alte
+Deployment-URLs bleiben geschützt. Keine gemeinsame Cloud-Nutzung für CREW
+oder öffentlich verteilte APKs. Die kostenlose Gemini-API ist nur für den
+privaten Entwicklertest vorgesehen, nicht für die Bereitstellung an andere
+Nutzer im EWR.
 
 Die HTTP-Anfrage hat ein Gesamtlimit von fünf Sekunden einschließlich
 Verbindungsaufbau und Antwort. Fehler, HTTP 429 und ungültige Antworten führen
@@ -71,25 +81,21 @@ enthält keine Internetberechtigung.
 
 ## APK im GitHub-Browser bauen
 
-Öffne **Settings → Secrets and variables → Actions → New repository secret**
-im Repository. Lege zwei Einträge an.
+Der GitHub-Workflow „GYM.OS Coach APK“ benötigt für das verschlüsselte
+Archiv nur `APK_ARCHIVE_PASSWORD` (mindestens 20 Zeichen) und optional das
+bestehende `APK_SIGNING_KEY_BASE64`, niemals ein Coach-Credential. Vorhandene
+alte `COACH_APP_SECRET`-Einträge werden nicht verwendet.
 
-| Name | Wert |
-|---|---|
-| `COACH_APP_SECRET` | Derselbe App-Token, den die Vercel-Funktion im Bearer-Header prüft. |
-| `APK_ARCHIVE_PASSWORD` | Ein separates, zufällig erzeugtes Passwort mit mindestens 20 Zeichen. Bewahre es zum Entpacken auf. |
+Unter **Actions → GYM.OS Coach APK → Run workflow** nur für den eigenen
+Entwicklertest `owner_coach` aktivieren. Für Freunde bleibt der Schalter aus.
+Ein verifizierter CREW-Endpunkt kann separat als `crew_endpoint` eingetragen werden.
+Der Lauf `check_coach` prüft ausschließlich, dass anonyme Anfragen verweigert
+werden, ohne Zugangsdaten oder Modellaufrufe.
 
-Unter **Actions → GYM.OS Coach APK → Run workflow** wählst du `main` und
-startest den Build. GitHub lädt den App-Code aus `work` und verwendet die
-Produktionsroute `https://gym-os-coach.vercel.app/api/coach`. Öffne nach
-einem grünen Lauf unter **Artifacts** den Download
+Öffne nach einem grünen Lauf unter **Artifacts** den Download
 **GYM.OS-Coach-verschluesselt**. Entpacke die heruntergeladene ZIP und öffne
 das darin liegende `GYM.OS-Coach.7z` mit einem Programm wie 7-Zip und
 deinem Archivpasswort. Darin liegt die installierbare APK.
-
-Das Repository ist öffentlich. Das Archiv ist verschlüsselt, denn der
-App-Token lässt sich aus der entpackten APK auslesen. Teile die APK nur
-mit Personen, die den Token verwenden dürfen.
 
 Für Updates ohne Neuinstallation kann ein vorhandener Android-Debug-Keystore
 mit Alias `androiddebugkey` und den Android-Standardpasswörtern als

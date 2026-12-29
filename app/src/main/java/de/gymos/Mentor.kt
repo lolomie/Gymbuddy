@@ -96,6 +96,7 @@ fun advise(
     exercise: Exercise,
     phase: Phase?,
     weightFalling: Boolean = false,
+    zone: ZoneId = ZoneId.systemDefault(),
 ): Tip {
     val recent = series.takeLast(3)
     val last = recent.lastOrNull()
@@ -124,6 +125,11 @@ fun advise(
     if (last.sets.any { it.rir == 0 }) return tip(Advice.HOLD)
     if (last.sets.any { it.rir == null }) return tip(Advice.UNKNOWN)
     if (phase?.mode == LOSE) return tip(Advice.MAINTAIN)
+    // Progression needs a repeatable reference, not two logs of the same workout day
+    // or an incompletely established new load. Retain the conservative checks above.
+    if (previous.session.start.date(zone) >= last.session.start.date(zone) ||
+        previous.load != last.load
+    ) return tip(Advice.BASE)
     val index = last.reps.indexOfLast { it < goal.high }
     if (index >= 0)
         return tip(Advice.ONE, load, last.reps.mapIndexed { i, r -> if (i == index) r + 1 else r })
@@ -173,7 +179,7 @@ fun Analysis.tipFor(exercise: String, day: String?, before: Long = Long.MAX_VALU
                 pair.last().grams < pair.first().grams
         } else false
     val recommendation =
-        advise(series(exercise, day, before), data.exercise(exercise), phase, falling)
+        advise(series(exercise, day, before), data.exercise(exercise), phase, falling, zone)
     return if (
         recommendation.kg != null &&
             data.options.checkins[recommendation.last.session.id] == "Wenig Energie"

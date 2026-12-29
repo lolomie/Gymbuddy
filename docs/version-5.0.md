@@ -11,11 +11,11 @@ Nachtrag zum aktuellen 5.0-Stand. Room-Schema 5 übernimmt frühere Planrücknah
 
 ## Installation und Architektur
 
-Debug-Version 5.0 (9), de.gymos, Android 8+, Ziel-API 35, Compile-API 36. Vor dem Update eine JSON-Sicherung außerhalb des App-Verzeichnisses speichern und Dateigröße prüfen. APK auf dem Smartphone öffnen und als Update installieren. Bei Signaturkonflikt abbrechen und mit dem ursprünglichen Schlüssel neu bauen. Deinstallation entfernt lokale Daten.
+Debug-Version 5.0 (10), de.gymos, Android 8+, Ziel-API 35, Compile-API 36. Vor dem Update eine JSON-Sicherung außerhalb des App-Verzeichnisses speichern und Dateigröße prüfen. APK auf dem Smartphone öffnen und als Update installieren. Bei Signaturkonflikt abbrechen und mit dem ursprünglichen Schlüssel neu bauen. Deinstallation entfernt lokale Daten.
 
 Die vier Hauptbereiche bleiben bestehen. Heute und Trainingsabschluss verwenden situationsabhängige Impulse. Der Coach öffnet Fragen, Belege, Monatsrückblick, Gedächtnis und Planprüfung in der bestehenden Compose-Oberfläche. Details in [Coach-Wissen](coach-knowledge.md). Im normalen Build fehlt die Internetberechtigung. Nur der konfigurierte Debug-Build ergänzt CREW in der Kopfzeile. [Betriebsanleitung](crew-backend.md).
 
-Keine Änderung von Room-Schema 4, Übungen, Paket oder Backupversion 4. Neue optionale Felder im bisherigen Options-JSON der NotificationSettings mit Vorgaben für Altbestände. Die letzte Planrücknahme ist lokal gesichert. Sitzungstoken und private Beiträge des separaten Testdienstes gehören nicht ins Trainingsbackup.
+Room-Schema 5 mit 17 Tabellen bleibt unverändert; die Übungen, Paket-ID und Backupversion werden nicht geändert. Neue optionale Felder im bisherigen Options-JSON der NotificationSettings mit Vorgaben für Altbestände. Die letzte Planrücknahme ist lokal gesichert. Sitzungstoken und private Beiträge des separaten Testdienstes gehören nicht ins Trainingsbackup.
 
 ## Abnahmematrix
 
@@ -57,7 +57,7 @@ F01 Tagesform, F02 Kurzsession, F03 Gerätewechsel, F04 Geräteprofile, F05 Aufw
 
 |ID|Ergebnis und offene Nachweise|
 |---|---|
-|A01|check_migrations.py prüft 1/2/3→4 mit 16 Tabellen. JVM-Backup einschließlich der neuen Optionen bestanden. In-place-Upgrade am Gerät separat.|
+|A01|check_migrations.py prüft 1/2/3/4→5 mit 17 Tabellen. JVM-Backup einschließlich der neuen Optionen bestanden. In-place-Upgrade am Gerät separat.|
 |A02|JVM-Tests zu Satzlogik, Planung, Vorschlägen und Verlauf bestanden. Durchgängiges Live-Training am Gerät offen.|
 |A03|Exakte Volumenkorrektur, Wiederholungsvergleich und Reservewechsel getestet. Nicht jede mögliche Übungsvariante abgedeckt.|
 |A04|V5Test.questions prüft Erkennung, einzelne Zahlen, Englisch, Folgekontext, keine Daten, problematische Anfragen und unveränderte Daten. Keine vollumfängliche fachliche Einzelbewertung aller Antworten.|
@@ -88,3 +88,10 @@ APK SHA-256 `fcf39fcc017e0a71a6431ff7607e52d62701e8a8c1db6c39c53d1c13e3ecefc0`
 ### Geräteversuch
 
 Android-11-AVD gym, x86_64 in Softwareemulation ohne /dev/kvm. Wiederholte Watchdog-Neustarts des system_server auch im Leerlauf. Bei Installation der Test-APK über dem 4.2-Bestand meldete der Paketdienst „Broken pipe (32)“. Beim erneuten Anlauf blieb der Launcher nicht stabil. connectedDebugAndroidTest für CountdownTest, DatabaseTest und NavigationTest endete nach 14 Sekunden mit ShellCommandUnresponsiveException und „Unknown API Level“. Kein Instrumentierungstest lief bis zur App. Kein erfolgreicher Upgrade-Nachweis und keine neuen Screenshots. Nächster Schritt ist der dokumentierte Durchlauf auf einem stabilen, entbehrlichen Testgerät mit der passenden 4.2-Signatur.
+
+## Integrationsnachtrag · 29.12.2026
+
+- Persönliches Geräte-Credential für den optionalen Coach, kein gemeinsamer Token in BuildConfig oder CI. Die neue Anmeldung beginnt lokal; nur der Fingerabdruck wird freigegeben. Ohne Serverfreigabe bleibt der Coach lokal.
+- Verschiedene Trainingstage und vergleichbare Lasten für Steigerungen; gleiche Tage bleiben im Verlauf und in Sicherheitsregeln. BEAST-Texte und stabile Mix-Historie verbessert.
+- CREW: private PostgreSQL-Variante als Alternative zu SQLite; automatische Ablaufbereinigung und eingeschränkte DB-Rollen, externe Bildkarte mit ausdrücklich gewählten Feldern, eindeutige Terminprüfung. Keine automatische Cloud-Aktivierung oder Weitergabe an Freunde.
+- Die vorherigen APK-, Signatur-, Lint- und Gerätedaten oben sind historische Ergebnisse und keine Abnahme dieses neuen Builds. Cloud- und Hardwarefreigabe bleiben getrennt.

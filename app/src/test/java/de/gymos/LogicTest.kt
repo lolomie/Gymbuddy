@@ -112,9 +112,10 @@ class LogicTest {
 
     @Test
     fun adviceRequiresEvidenceAndReserve() {
-        fun attempt(load: Double) =
-            Attempt(session, Target(), List(3) { row(load, 12, it).copy(rir = 1) })
-        fun result(vararg values: Double) = advise(values.map { attempt(it) }, bench, null)
+        fun attempt(load: Double, daysEarlier: Int = 0) =
+            Attempt(session.copy(start = session.start - daysEarlier * 86400000L), Target(), List(3) { row(load, 12, it).copy(rir = 1) })
+        fun result(vararg values: Double) =
+            advise(values.mapIndexed { i, load -> attempt(load, values.lastIndex - i) }, bench, null)
         assertEquals(62.5, result(60.0, 60.0).kg!!, .001)
         assertEquals(Advice.STEP, result(10.0, 10.0).reason)
         assertEquals(Advice.BASE, result(60.0).reason)
@@ -125,13 +126,16 @@ class LogicTest {
                     goal = Target(high = 10),
                     sets = listOf(10, 10, 9).mapIndexed { i, r -> row(60.0, r, i).copy(rir = 1) },
                 )
-        val tip = advise(listOf(last, last), bench, null)
+        val previous = last.copy(session = last.session.copy(start = last.session.start - 86400000L))
+        val tip = advise(listOf(previous, last), bench, null)
+        assertNull(advise(listOf(last, last), bench, null).kg)
+        assertNull(advise(listOf(previous.copy(sets = previous.sets.map { it.copy(kg = 55.0) }), last), bench, null).kg)
         assertEquals(listOf(10, 10, 10), tip.reps)
         for (r in listOf(0, null)) assertNull(
-            advise(listOf(last, last.copy(sets = last.sets.map { it.copy(rir = r) })), bench, null)
+            advise(listOf(previous, last.copy(sets = last.sets.map { it.copy(rir = r) })), bench, null)
                 .kg
         )
-        assertNull(advise(listOf(last, last.copy(sets = last.sets.drop(1))), bench, null).kg)
+        assertNull(advise(listOf(previous, last.copy(sets = last.sets.drop(1))), bench, null).kg)
         val target = tip.decision(start).copy(load = 62.5, repetitions = "8,8,8")
         val trial = last.copy(sets = listOf(8, 8, 7).mapIndexed { i, r -> row(62.5, r, i) })
         assertEquals(Outcome.PART, evaluate(target, trial))

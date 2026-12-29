@@ -67,6 +67,32 @@ class V5Test {
     }
 
     @Test
+    fun voiceMemoryUsesStableEntryIdentity() {
+        val category = 1
+        val style = Options(style = "Strategist")
+        var settings = style
+        val readings = (0..5).map { index ->
+            val result = f.sessions.first().copy(id = "session-$index")
+            val reading = f.analysis(f.options(settings)).reading(result, category)
+            val previous = settings.seen[reading.key].orEmpty()
+            settings = settings.copy(seen = settings.seen + (reading.key to (previous + reading.token).takeLast(4)))
+            assertEquals(reading, f.analysis(f.options(settings)).reading(result, category))
+            reading
+        }
+        assertEquals(4, readings.take(4).map { it.short }.distinct().size)
+        assertTrue(readings.zipWithNext().all { (x, y) -> x.long != y.long })
+
+        // Mix uses a different stable identity from fixed-persona offset values.
+        val mix = f.analysis(f.options(Options(style = "Mix")))
+        val result = f.sessions.first().copy(id = "mixed")
+        val reading = mix.reading(result, category)
+        assertTrue(reading.preferenceKey().substringAfterLast('-').contains('.'))
+        val previous = reading.token.replaceBefore(':', "previous")
+        val updated = f.analysis(f.options(Options(style = "Mix", seen = mapOf(reading.key to listOf(previous)))))
+        assertNotEquals(reading.short, updated.reading(result, category).short)
+    }
+
+    @Test
     fun questions() {
         val cases =
             listOf(

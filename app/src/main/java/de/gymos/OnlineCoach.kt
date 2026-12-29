@@ -3,10 +3,15 @@ package de.gymos
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
@@ -102,13 +107,15 @@ internal class OnlineCoach(
 }
 
 internal val onlineCoachConfigured
-    get() = BuildConfig.COACH_URL.isNotEmpty() && BuildConfig.COACH_APP_SECRET.isNotEmpty()
+    get() = BuildConfig.COACH_URL.isNotEmpty()
 
-internal val configuredOnlineCoach by lazy {
+internal fun configuredOnlineCoach(access: CoachOwnerAccess): CoachAnswerEngine =
     if (onlineCoachConfigured)
-        OnlineCoach(CoachHttps(BuildConfig.COACH_URL, BuildConfig.COACH_APP_SECRET)::explain)
+        OnlineCoach({ payload ->
+            val token = access.token()
+            if (token == null) null else CoachHttps(BuildConfig.COACH_URL, token).explain(payload)
+        })
     else LocalCoach
-}
 
 internal class CoachHttps(
     private val url: String,
@@ -121,6 +128,30 @@ internal class CoachHttps(
             .retryOnConnectionFailure(false)
             .build(),
 ) {
+    // An authenticated zero-model-call handshake before enabling the opt-in.
+    suspend fun verifyOwner(): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val request = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $secret")
+                .header("Accept", "application/json")
+                .post("""{"verify":true}""".toRequestBody("application/json".toMediaType()))
+                .build()
+            require(request.url.isHttps)
+            client.newCall(request).execute().use { response ->
+                val source = response.body?.source()
+                response.isSuccessful && source != null &&
+                    !source.request(1025) &&
+                    backupFormat.parseToJsonElement(source.readUtf8())
+                        .jsonObject["authorized"]?.jsonPrimitive?.booleanOrNull == true
+            }
+        } catch (_: IOException) {
+            false
+        } catch (_: IllegalArgumentException) {
+            false
+        }
+    }
+
     suspend fun explain(payload: CoachRequest): String? =
         suspendCancellableCoroutine { continuation ->
             val request =

@@ -119,7 +119,7 @@ fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, close: () -> Unit) {
         produceState<Answer?>(null, query, onlineCoach) {
             value = null
             val request = query ?: return@produceState
-            val engine = if (onlineCoach) configuredOnlineCoach else LocalCoach
+            val engine = if (onlineCoach) vm.personalCoachEngine() else LocalCoach
             value = withContext(Dispatchers.Default) { engine.answer(a, request) }
         }
     fun send(raw: String) {

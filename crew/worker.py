@@ -3,6 +3,7 @@ import os,time
 from server import tx,cleanup,visible,allowed_push
 
 def dispatch(send):
+    if os.getenv('CREW_ENABLED')!='1':return False
     with tx() as db:
         now=int(time.time())
         cleanup(db,now)

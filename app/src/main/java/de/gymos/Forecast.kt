@@ -34,7 +34,7 @@ fun strengthForecast(series: List<Attempt>, zone: ZoneId): RangeEstimate? {
     if (
         rows.zipWithNext().any { (a, b) ->
             b.session.start.date(zone).toEpochDay() - a.session.start.date(zone).toEpochDay() !in
-                0L..LimitsV1.maximumGap.toLong()
+                1L..LimitsV1.maximumGap.toLong()
         }
     )
         return null

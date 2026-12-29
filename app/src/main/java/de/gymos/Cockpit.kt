@@ -245,21 +245,27 @@ fun Overview(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit, open: (String
     if (!empty) {
         Panel(Modifier.clickable { vm.destination.value = "gymos.calendar" }) { WeekStrip(stats) }
     }
-    if (data.options.quotes) {
+    val showConcreteCoach = reading.category in listOf(1, 8, 16) && stats.plannedTip() != null
+    if (showConcreteCoach || data.options.quotes) {
         Surface(
-            Modifier.fillMaxWidth().clickable { showImpulse = true },
+            Modifier.fillMaxWidth().clickable {
+                if (data.options.quotes) showImpulse = true else go(2)
+            },
             shape = rounded,
             color = Raised,
         ) {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                 Label("✦  Dein Coach")
                 Heading(note.title, 18)
-                Text(reading.short, fontSize = 16.sp, lineHeight = 22.sp)
+                Text(note.brief, fontSize = 16.sp, lineHeight = 22.sp)
+                if (showConcreteCoach && data.options.quotes && note.brief != reading.short)
+                    Hint(reading.short)
             }
         }
         if (showImpulse)
             Sheet("Persönlicher Impuls", { showImpulse = false }) {
                 Title(note.title)
+                if (showConcreteCoach) Text(note.brief, fontSize = 18.sp)
                 Text(reading.long, fontSize = 18.sp, lineHeight = 28.sp)
             }
     }
@@ -410,7 +416,7 @@ fun Coach(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit) {
                 if (note.brief != reading.short) Text(reading.short)
                 Text(reading.long, fontSize = 18.sp, lineHeight = 28.sp)
                 if (data.options.memory) {
-                    val k = reading.key + "-" + reading.token.substringAfterLast(':')
+                    val k = reading.preferenceKey()
                     Choices(
                         listOf("Mehr davon", "Nicht mein Stil"),
                         when (data.options.taste[k]) {

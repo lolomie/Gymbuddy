@@ -90,7 +90,7 @@ fun Analysis.impulse(): Impulse {
                     it.goal == tip.last.goal &&
                     it.load == tip.last.load &&
                     it.reps == tip.last.reps
-            }
+            } && recent.map { it.session.start.date(zone) }.distinct().size == recent.size
     )
         return Impulse(
             "Gleiche Leistung, neuer Blick.",

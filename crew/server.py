@@ -15,12 +15,20 @@ def dbfile():
     return os.environ['CREW_DB']
 
 def init():
+    if os.getenv('CREW_PG_DSN'):
+        import pg_backend
+        pg_backend.init()
+        return
     os.umask(0o077)
     with sqlite3.connect(dbfile()) as db:
         db.executescript(Path(__file__).with_name('schema.sql').read_text())
 
 @contextmanager
 def tx():
+    if os.getenv('CREW_PG_DSN'):
+        import pg_backend
+        with pg_backend.tx() as db:yield db
+        return
     db=sqlite3.connect(dbfile(),timeout=8)
     db.row_factory=sqlite3.Row
     try:
@@ -45,8 +53,8 @@ def clean(x,n=60,minimum=1):
     return x.strip()
 
 def limit(db,bucket,key,n,maximum,end):
-    db.execute('insert into usage values(?,?,?,?) on conflict(bucket,key) do update set total=total+excluded.total',(bucket,key,n,end))
-    check(db.execute('select total from usage where bucket=? and key=?',(bucket,key)).fetchone()[0]<=maximum,429)
+    db.execute('insert into usage values(?,?,?,?) on conflict(bucket,key) do update set total=usage.total+excluded.total',(bucket,str(key),n,end))
+    check(db.execute('select total from usage where bucket=? and key=?',(bucket,str(key))).fetchone()[0]<=maximum,429)
 
 def grant(db,issuer=None,team=None,login=None):
     token=secrets.token_urlsafe(32)
@@ -93,10 +101,10 @@ def valid_plan(p):
             check(type(e)==dict and set(e)<={'id','name','gear','goal'},422)
             clean(e.get('name'),100)
             check(e.get('gear') in ['Langhantel','Kurzhanteln','Maschine','Kabelzug','Körpergewicht','Unterstützt'],422)
+            if 'id' in e:clean(e['id'],100)
             key=e.get('id') or (' '.join(e['name'].lower().split()),e['gear'])
             check(key not in used,422)
             used.add(key)
-            if 'id' in e:clean(e['id'],100)
             g=e.get('goal')
             check(type(g)==dict and set(g)=={'count','low','high','seconds','step'} and all(type(g[k])==int for k in g if k!='step') and type(g['step']) in (int,float) and 1<=g['count']<=30 and 1<=g['low']<=g['high']<=200 and 0<=g['seconds']<=1800 and .01<=g['step']<=100,422)
 
@@ -130,9 +138,15 @@ def allowed_push(db,u,author,now):
     start,end=r['quiet_start'],r['quiet_end']
     return not (start<=h<end if start<=end else h>=start or h<end)
 
+@app.middleware('http')
+async def private_responses(request, call_next):
+    response=await call_next(request)
+    response.headers['Cache-Control']='no-store'
+    return response
+
 @app.post('/v1')
 async def endpoint(request:Request):
-    check(os.getenv('CREW_ENABLED')=='1',503)
+    check(os.getenv('CREW_ENABLED')=='1' and (not os.getenv('VERCEL') or os.getenv('CREW_PG_DSN')),503)
     check(request.headers.get('content-length','').isdigit() and int(request.headers['content-length'])<=430000,413)
     raw=bytearray()
     async for chunk in request.stream():
@@ -151,6 +165,16 @@ async def endpoint(request:Request):
 def rpc(token,p):
     now=int(time.time())
     op=clean(p['op'])
+    # Commit the attempt before executing the operation so rejected requests
+    # cannot evade the request quota by rolling back the mutation transaction.
+    # Login attempts share one bounded bucket; edge per-IP limits are still required.
+    with tx() as db:
+        if op=='login':
+            limit(db,'login',now//60,1,45,now+120)
+        else:
+            session=db.execute('select person from session where hash=? and expires>?',(digest(token),now)).fetchone()
+            check(session,401)
+            limit(db,'calls:'+session[0],now//60,1,45,now+120)
     check(not any(k in p for k in ['actor','author','owner','role','user_id']))
     with tx() as db:
         q=db.execute
@@ -174,7 +198,6 @@ def rpc(token,p):
         session=q('select person from session where hash=?',(digest(token),)).fetchone()
         check(session,401)
         u=session[0]
-        limit(db,'calls:'+u,now//60,1,45,now+120)
         if op in ('feed','export'):
             own=op=='export'
             res=dict(id=u,name=q('select name from person where id=?',(u,)).fetchone()[0])
@@ -182,7 +205,7 @@ def rpc(token,p):
                 res['posts']=[dict(r) for r in q('select kind,body,created,expires from post where author=?',(u,))]
                 res['preferences']=dict(q('select push,zone,quiet_start,quiet_end from person where id=?',(u,)).fetchone())
                 return res
-            res['friends']=[dict(r) for r in q("""select id,name,exists(select 1 from preference where a=? and b=id and kind='mute') muted from person where id in (select a from pair where b=? union select b from pair where a=?) order by name""",(u,u,u))]
+            res['friends']=[dict(r) for r in q("""select id,name,cast(exists(select 1 from preference where a=? and b=id and kind='mute') as integer) muted from person where id in (select a from pair where b=? union select b from pair where a=?) order by name""",(u,u,u))]
             res['teams']=[]
             for t in q('select * from team where id in (select team from member where person=?)',(u,)):
                 if blocked(db,u,t['owner']):continue
@@ -213,9 +236,9 @@ def rpc(token,p):
                 friend['weeks']=count
             for r in q('select post.*,person.name from post join person on author=person.id where (author=? or post.id in (select post from recipient where person=?)) and post.rowid<? order by post.rowid desc',(u,u,int(p.get('before',2**63-1)))):
                 if not visible(db,u,r,now):continue
-                row=dict(r)
+                row=dict(r);row.pop('seq',None)
                 row['cursor']=q('select rowid from post where id=?',(r['id'],)).fetchone()[0]
-                row['feedback']=[dict(f) for f in q('select reaction,reply,seen,name from recipient join person on person.id=recipient.person where post=? and (?=1 or recipient.person=?)',(r['id'],u==r['author'],u))]
+                row['feedback']=[dict(f) for f in q('select reaction,reply,seen,name from recipient join person on person.id=recipient.person where post=? and (?=1 or recipient.person=?)',(r['id'],int(u==r['author']),u))]
                 res['posts'].append(row)
                 if len(res['posts'])==12:break
             return res

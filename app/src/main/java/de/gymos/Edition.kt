@@ -20,11 +20,11 @@ Gib dir die Zeit, eine Übung kennenzulernen.
 Erinnerst du dich daran, wie ungewohnt eine neue Umgebung sein kann? Such dir einen ruhigen Platz und lass dir die Bewegung zeigen, wenn du unsicher bist. Heute reicht es, den Weg für dein nächstes Mal vertrauter zu machen.
 
 Deine Mission
-Setz den Ton für diese Einheit.
-Deine Mission beginnt mit der ersten bewussten Entscheidung.
-Der Plan steht bereit. Hol dir den Fokus.
-Lass den Lärm vor der Tür.
-Was zählt, sobald du die Hände um die Stange legst? Der Weg, den sie gleich nimmt. Leg einen Punkt fest, an dem du heute arbeiten willst. Gib ihm dieselbe Energie im ersten wie im letzten sauberen Versuch.
+Du brauchst keine Zuschauer. Du brauchst eine Mission.
+Mach Konsequenz zu deinem Standard. Das ist der Unterschied zwischen einem Wunsch und einem Plan.
+Heute baust du morgen. Jeder kontrollierte Satz ist eine Entscheidung für dein Ziel.
+Trainiere wie ein Biest. Regeneriere wie ein Profi.
+DU BIST HIER. Der Tag hat dir vielleicht hundert Gründe gegeben, woanders zu sein. Jetzt gehört dieser Moment deiner Mission. Wähle die Bewegung, die du beherrschen willst, und gib jedem kontrollierten Versuch deine volle Aufmerksamkeit. Dein Plan ist kein Vertrag mit dem Eisen: Wenn dir etwas wehtut oder die Kontrolle nachlässt, stoppst du. Das ist kein Rückzug. Das ist Disziplin.
 Prüfe die freie Zeit vor dem Start.
 Beginne mit deiner Fokusübung, wenn sie im Plan steht.
 Vergleiche vorab die Gerätevariante.
@@ -37,8 +37,8 @@ Ein kleiner Plan darf ambitioniert sein.
 Es gibt Tage, an denen schon die Anfahrt Überwindung kostet. Du darfst beim Ankommen neu entscheiden, was heute passt. Wähle einen überschaubaren Anfang und prüfe danach, wie du dich fühlst.
 
 Mittendrin
-Jede Wiederholung trägt deine Handschrift.
-Volle Präsenz bis zum Ablegen.
+Das Eisen bewegt sich nicht von allein. Du gibst den sauberen Wiederholungen ihre Richtung.
+Keine Show. Kein blindes Ego. Volle Kontrolle bis zum Ablegen.
 Die Richtung bestimmst du. Auch auf dem Rückweg.
 Führ die Last mit Absicht.
 Der Satz gehört dir, solange du über die Bewegung entscheidest. Hol die Aufmerksamkeit zurück, wenn sie abschweift. Setze einen klaren Endpunkt, sobald die Kontrolle nachlässt. Auch das ist Stärke.
@@ -71,8 +71,8 @@ Wie geht es dir gerade?
 Zwischen zwei Anstrengungen liegt ein kleiner freier Raum. Du musst ihn mit nichts füllen. Lass den letzten Versuch los und nimm wahr, was du jetzt brauchst. Auch eine längere Pause ist eine vernünftige Entscheidung.
 
 Zurück im Studio
-Der Kalender entscheidet nicht über dein Comeback.
-Schreib den nächsten Eintrag mit Bedacht.
+Ein Rückschlag beendet deine Geschichte nicht. Du entscheidest, wie du zurückkommst.
+Komm zurück mit Fokus, nicht mit blindem Ego.
 Dein Neustart hat sein eigenes Tempo.
 Heute zählt ein kontrollierter Wiedereinstieg.
 Alte Zahlen haben ihren Platz in deiner Geschichte. Heute gehst du mit offenen Augen an die erste Bewegung. Spüre, was du kontrollieren kannst, und lass genug Reserve für den nächsten Besuch.
@@ -88,8 +88,8 @@ Welcher Einstieg fällt dir gerade leicht?
 Ein paar leere Wochen erzählen wenig darüber, was in deinem Leben los war. Du brauchst keine Erklärung dafür. Nimm eine vertraute Bewegung und finde in Ruhe heraus, wie sich Training heute für dich anfühlt.
 
 Einheit gespeichert
-Mission beendet. Lass die Arbeit wirken.
-Du hast aus Zeit Training gemacht.
+MISSION ERFÜLLT. Lass deine Arbeit jetzt wirken.
+Stärke ist nichts, was du dir kaufst. Du baust sie auf.
 Der letzte Eintrag sitzt.
 Gewichte abgelegt. Einsatz festgehalten.
 Heute steht ein echter Eintrag in deinem Verlauf. Nimm dir einen Augenblick, bevor der Alltag wieder laut wird. Welche Entscheidung würdest du genauso wieder treffen? Genau die gehört in deinen nächsten Plan.
@@ -105,10 +105,10 @@ Du hast heute einen Teil deines Weges festgehalten.
 Vielleicht bleibt dir eine einzelne Wiederholung in Erinnerung. Vielleicht war es die Entscheidung, rechtzeitig aufzuhören. Gib diesem Moment einen Satz in deinen Notizen. Später kann er dir mehr erzählen als die Summe der Gewichte.
 
 Persönlicher Rekord
-Neue Bestmarke. Dein Maßstab hat sich bewegt.
-Der Rekord gehört dir.
-Eine neue Marke steht im Verlauf.
-Heute hast du eine persönliche Grenze im Protokoll verschoben.
+NEUE MARKE. Du hast deinen eigenen Maßstab verschoben.
+Dein Name, dein Einsatz, dein Rekord.
+Das steht jetzt in deiner Geschichte: eine neue persönliche Bestmarke.
+Die Zahlen sind real. Dein persönlicher Maßstab steht heute höher.
 Merk dir diesen Moment. Der neue Wert ist ab jetzt ein Teil deiner Geschichte. Lass ihn stehen und gönn dir den Erfolg. Beim nächsten Mal geht es darum, die Bedingungen zu verstehen, unter denen diese Leistung möglich war.
 Prüfe, welche Kennzahl den Rekord gesetzt hat.
 Halte die Gerätevariante zur Bestleistung fest.
@@ -122,7 +122,7 @@ Ein besonderer Wert darf für sich stehen.
 Bei der nächsten Einheit musst du diesen Moment nicht übertreffen. Lass die Freude ruhig einen Augenblick länger bleiben. Was würdest du deinem früheren Ich über diesen Tag erzählen?
 
 Etappe erreicht
-Etappe geschafft. Halt kurz inne.
+ETAPPE ERREICHT. Was gestern ein Ziel war, ist heute dein Eintrag.
 Aus einer Vorgabe wurde eine echte Leistung.
 Dein gesetztes Ziel steht jetzt im Protokoll.
 Treffer. Die Etappe gehört dir.
@@ -139,7 +139,7 @@ Der nächste Schritt kann warten.
 Ein Ziel war einmal etwas, das du dir vorgestellt hast. Heute kannst du die Sätze dazu nachlesen. Nimm dir Zeit, den Unterschied zu spüren, bevor du schon die nächste Zahl in den Blick nimmst.
 
 Gleiche Leistung
-Gleiche Zahl. Schärferer Blick.
+Die Zahl steht. Dein Ehrgeiz braucht jetzt einen schärferen Blick, nicht mehr Scheiben.
 Halte den Kurs und prüfe die Details.
 Mach die Ausführung zu deinem Prüfstein.
 Die nächste Mission heißt Klarheit.
@@ -190,11 +190,11 @@ Welcher Termin hat sich natürlich angefühlt?
 Vielleicht war der wichtigste Moment deiner Woche eine Pause, die du dir erlaubt hast. Vielleicht war es eine Übung, die endlich vertrauter wurde. Halte fest, was dir geholfen hat und was du beim nächsten Mal anders gestalten willst.
 
 Deine Vision
-Mach das Ziel sichtbar.
+Du willst mehr aus deinem Potenzial machen? Gib deinem Ehrgeiz eine überprüfbare Mission.
 Gib deinem Ehrgeiz eine Richtung.
 Bau die nächste Etappe in deinen Alltag ein.
 Denk weit. Plane den nächsten Griff.
-Was soll in sechs Monaten anders sein, wenn du vor dem ersten Satz stehst? Wähle eine Fähigkeit, an der du den Unterschied erkennen würdest. Dann leg den ersten überprüfbaren Schritt fest.
+Stell dir vor, du blickst in einem Jahr auf den heutigen Tag zurück. Nicht auf einen einzelnen Rekord, sondern auf die Entscheidungen, die du über Monate getroffen hast. Wenn die Motivation verschwindet, übernimmt die Disziplin. Wenn du stagnierst, prüfst du deine Strategie. Wenn dein Körper Erholung braucht, regenerierst du konsequent. Nicht für Zuschauer. Sondern weil du wissen willst, welches Potenzial tatsächlich in dir steckt. MACH AUS DEINEM POTENZIAL REALITÄT.
 Lege einen Termin für die Zielprüfung fest.
 Trenne Wunschwert und gemessene Leistung.
 Formuliere deine Etappe mit Last und Wiederholungen.
@@ -207,7 +207,7 @@ Denk an die Bewegung, die du dir zutrauen möchtest.
 Stell dir einen ganz normalen Morgen in einem Jahr vor. Was würde dir dann im Alltag leichter fallen? Schreib diesen Wunsch in deinen eigenen Worten auf. Er kann dir Orientierung geben, auch wenn gerade keine Bestleistung ansteht.
 
 Erholung
-Schütz deine Kraft für einen passenden Tag.
+Regeneration ist Teil deiner Mission.
 Heute darf das Eisen ruhen.
 Auch ein freier Tag hat einen Auftrag.
 Erholung hat ihren festen Platz.
