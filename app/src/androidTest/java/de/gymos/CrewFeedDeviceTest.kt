@@ -151,4 +151,96 @@ class CrewFeedDeviceTest {
             db.close()
         }
     }
+    @Test fun explicitRefreshShowsNewMomentAndFriendRequestWithoutPolling() {
+        val ctx=ApplicationProvider.getApplicationContext<Context>()
+        val db=Room.inMemoryDatabaseBuilder(ctx,GymDatabase::class.java).build()
+        val store=Store(db,ctx)
+        val holder=ViewModelStore()
+        val calls=AtomicInteger()
+        val accepts=AtomicInteger()
+        val arriving=java.util.concurrent.atomic.AtomicBoolean(false)
+        val accepted=java.util.concurrent.atomic.AtomicBoolean(false)
+        val now=Instant.now().epochSecond
+        val vault=object:CrewSessionVault {
+            override suspend fun load()=CrewStoredSession("A".repeat(43),System.currentTimeMillis()+60_000L)
+            override suspend fun save(session:CrewStoredSession)=Unit
+            override suspend fun clear()=Unit
+        }
+        lateinit var vm:GymViewModel
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val factory=object:ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST") override fun <T:ViewModel> create(modelClass:Class<T>):T=GymViewModel(store) as T
+            }
+            vm=ViewModelProvider(holder,factory)[GymViewModel::class.java]
+        }
+        try {
+            compose.setContent {
+                val scope=rememberCoroutineScope()
+                val fake=remember {
+                    CrewClient(scope,vault=vault) { req ->
+                        when(req.getString("op")) {
+                            "friend_accept" -> {
+                                check(req.getString("other")=="qa-pending")
+                                accepts.incrementAndGet(); accepted.set(true)
+                                JSONObject().put("ok",true)
+                            }
+                            "feed" -> {
+                                calls.incrementAndGet()
+                                val friend=JSONObject().put("id","qa-friend").put("name","QA Freund")
+                                    .put("username","syntheticfriend").put("muted",0)
+                                val pending=JSONObject().put("id","qa-pending").put("name","QA Anfrage")
+                                    .put("username","syntheticpending").put("muted",0)
+                                val friends=JSONArray().put(friend)
+                                if(accepted.get()) friends.put(pending)
+                                val incoming=JSONArray()
+                                if(arriving.get()&&!accepted.get()) incoming.put(pending)
+                                val posts=JSONArray()
+                                if(arriving.get()) posts.put(JSONObject().put("id","qa-new").put("author","qa-friend")
+                                    .put("name","QA Freund").put("kind","radar").put("body","QA neuer Moment")
+                                    .put("created",now-60).put("expires",now+3600).put("feedback",JSONArray()))
+                                JSONObject().put("usernameAccounts",true).put("mediaEnabled",false)
+                                    .put("id","qa-owner").put("name","QA Eigen").put("friends",friends)
+                                    .put("incomingRequests",incoming).put("outgoingRequests",JSONArray()).put("posts",posts)
+                            }
+                            else -> error("Unexpected synthetic request")
+                        }
+                    }
+                }
+                val density=LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density,2f)) {
+                    GymTheme(false) {
+                        Column(Modifier.width(320.dp).verticalScroll(rememberScrollState())) {
+                            CrewScreen(Analysis(Snapshot(),LocalDate.now(store.clock),store.clock.zone),vm,fake) {}
+                        }
+                    }
+                }
+            }
+            compose.waitUntil(30_000) { compose.onAllNodesWithText("Aktualisieren").fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(1,calls.get())
+            arriving.set(true)
+            compose.waitForIdle()
+            compose.onNodeWithText("QA neuer Moment").assertDoesNotExist()
+            compose.onNodeWithText("1 neue Freundschaftsanfrage").assertDoesNotExist()
+            assertEquals(1,calls.get())
+            compose.onNodeWithText("Aktualisieren").performScrollTo().performClick()
+            compose.waitUntil(30_000) { compose.onAllNodesWithText("1 neue Freundschaftsanfrage").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("QA neuer Moment").performScrollTo().assertIsDisplayed()
+            assertEquals(2,calls.get())
+            compose.onNodeWithText("1 neue Freundschaftsanfrage").performScrollTo().performClick()
+            compose.onNodeWithText("QA Anfrage").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Annehmen").performScrollTo().performClick()
+            compose.waitUntil(30_000) { accepted.get() && calls.get()==3 }
+            compose.onNodeWithText("Noch keine offenen Anfragen.").performScrollTo().assertExists()
+            compose.onNodeWithText("@syntheticpending").performScrollTo().assertExists()
+            assertEquals(1,accepts.get()); assertEquals(3,calls.get())
+            compose.onNodeWithText("Feed").performScrollTo().performClick()
+            compose.onNodeWithText("1 neue Freundschaftsanfrage").assertDoesNotExist()
+            compose.onNodeWithText("QA neuer Moment").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Foto ansehen").assertDoesNotExist()
+            assertEquals(3,calls.get())
+        } finally {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { holder.clear() }
+            db.close()
+        }
+    }
 }

@@ -167,6 +167,7 @@ object LocalCoach : CoachAnswerEngine {
                     ) -> "Gewicht"
                     has("muskelgruppe", "unterrepräsentiert", "schwachstelle", "welcher muskel") ->
                         "Balance"
+                    has("trainingsfazit", "fazit", "was lief gut", "was lief schlecht", "was war gut", "was war schlecht") -> "Fazit"
                     has(
                         "stagn",
                         "plateau",
@@ -333,6 +334,32 @@ object LocalCoach : CoachAnswerEngine {
                     "Vormonat" -> today.withDayOfMonth(1).minusDays(1)
                     else -> today
                 }
+            if (intent == "Fazit") {
+                val ctx = Question(q.text, "Fazit", period = requested.ifBlank { "Zuletzt" })
+                val session = history.firstOrNull { it.start.date(zone) in start..end }
+                    ?: return Answer("Unbekannt", "Für diesen Zeitraum ist keine abgeschlossene Einheit gespeichert." +
+                        (if (data.live != null) " Die laufende Einheit wird nicht bewertet." else ""), ctx)
+                val report = reviewCompleted(session)
+                    ?: return Answer("Unbekannt", "Für diese Einheit konnte kein Trainingsfazit erstellt werden.", ctx)
+                val date = session.start.date(zone)
+                val historic = history.firstOrNull { it.start.date(zone) <= today }?.id != session.id
+                val summary = buildString {
+                    appendLine("Trainingsfazit · letzte abgeschlossene Einheit am ${date.short()}")
+                    appendLine("Diese Einheit: ${report.volume.fmt()} kg Arbeitsvolumen · ${report.sets} Arbeitssätze · ${report.reps} Wiederholungen.")
+                    if (history.count { it.start.date(zone) == date } > 1)
+                        appendLine("Kumuliertes Tagesvolumen: ${volumeOn(date).fmt()} kg (alle abgeschlossenen Einheiten an diesem Tag).")
+                    appendLine(); appendLine("Was gut lief:")
+                    report.positives.forEach { appendLine("• $it") }
+                    appendLine(); appendLine("Darauf achten:")
+                    report.limitations.forEach { appendLine("• $it") }
+                    appendLine(); appendLine(if (historic) "Damals nächster Schritt:" else "Nächste Einheit:")
+                    appendLine(report.recommendation)
+                    appendLine(); appendLine(if (historic) "Damals berechneter Ausblick (kein aktueller Vorschlag):" else "Prognose:")
+                    append(report.projection ?: report.projectionReason ?: "Noch keine belastbare Prognose verfügbar.")
+                }
+                return Answer("Trainingsfazit", summary, ctx, evidence = efforts.filter { it.session.id == session.id },
+                    destination = "Verlauf", painStop = sessionHasConcern(session))
+            }
             val words =
                 input.split(Regex("[^a-zäöüß]+")).map { it.searchKey() }.filter { it.length >= 6 }
             val used = efforts.map { it.exercise }.toSet() + d.targets.map { it.exercise }
@@ -434,7 +461,7 @@ object LocalCoach : CoachAnswerEngine {
                 series(last.exercise, last.session.day).filter {
                     it.session.start.date(zone) in start..end
                 }
-            val rows = attempts.takeLast(if (intent == "Ausblick") 4 else 3)
+            val rows = if (intent == "Ausblick") projectionWindow(attempts, last.session, zone) else attempts.takeLast(3)
             val ref =
                 source.filter { e ->
                     e.exercise == last.exercise && rows.any { it.session == e.session }
@@ -446,16 +473,19 @@ object LocalCoach : CoachAnswerEngine {
                     ctx,
                     ref,
                 )
-            if (rows.lastOrNull()?.session != last.session) return insufficient()
             if (intent == "Ausblick") {
-                val f = strengthForecast(rows, zone) ?: return insufficient()
+                val assessed = assessStrengthProjection(last.exercise, last.session, rows)
+                val p = assessed.projection ?: return Answer(
+                    "Unbekannt", "Keine belastbare Prognose. " + (assessed.reason ?: "Vergleichbare Sätze fehlen."),
+                    ctx, ref, painStop = assessed.block == ProjectionBlock.CONCERN,
+                )
                 return Answer(
                     "Szenario",
-                    "Zuletzt ${f.last.fmt()} Wdh. · bei ähnlichem Verlauf etwa ${f.next.fmt()} Wdh. bei gleicher Last. Keine Garantie.",
-                    ctx,
-                    ref,
+                    "${d.exercise(last.exercise).label} · Zuletzt ${p.last} Gesamtwiederholungen. Bei ${p.load.fmt()} kg etwa ${p.repetitionRange()} Gesamtwiederholungen im nächsten vergleichbaren Versuch. ${p.samples} vergleichbare Versuche; Orientierung bei ähnlicher Tagesform, keine Garantie und keine Aufforderung zur Steigerung.",
+                    ctx, ref,
                 )
             }
+            if (rows.lastOrNull()?.session != last.session) return insufficient()
             val b = rows.last()
             fun compatible(x: Attempt) =
                 x.complete &&

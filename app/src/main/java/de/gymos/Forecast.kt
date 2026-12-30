@@ -18,31 +18,25 @@ private fun List<Double>.changes() = zipWithNext { a, b -> b - a }
 
 private fun List<Double>.mixed() = any { it > 0 } && any { it < 0 }
 
-fun strengthForecast(series: List<Attempt>, zone: ZoneId): RangeEstimate? {
-    val rows = series.takeLast(4)
-    if (
-        rows.size != 4 ||
-            rows.any {
-                !it.complete ||
-                    it.goal != rows.last().goal ||
-                    it.load != rows.last().load ||
-                    it.sets.any { s -> (s.rir ?: 0) <= 0 }
-            }
-    )
-        return null
-    if (rows.last().reps.all { it >= rows.last().goal.high }) return null
-    if (
-        rows.zipWithNext().any { (a, b) ->
-            b.session.start.date(zone).toEpochDay() - a.session.start.date(zone).toEpochDay() !in
-                1L..LimitsV1.maximumGap.toLong()
-        }
-    )
-        return null
-    val sums = rows.map { it.reps.sum().toDouble() }
-    val changes = sums.changes()
-    if (changes.mixed() || changes.any { abs(it) > LimitsV1.jump }) return null
-    return RangeEstimate(sums.last(), sums.last() + changes.sorted()[1].coerceIn(-1.0, 1.0))
+private fun representativeForecast(series: List<Attempt>, p: SessionProjection): RangeEstimate {
+    val changes = series.takeLast(4).map { it.reps.sum().toDouble() }.changes()
+    return RangeEstimate(p.last.toDouble(), (p.last + changes.sorted()[1].coerceIn(-1.0, 1.0)).coerceIn(p.low.toDouble(), p.high.toDouble()))
 }
+fun strengthForecast(series: List<Attempt>, zone: ZoneId): RangeEstimate? =
+    sessionProjection(series, zone)?.let { representativeForecast(series, it) }
+internal fun projectionWindow(series: List<Attempt>, latest: WorkoutSession, zone: ZoneId): List<Attempt> =
+    series.filter { it.session.id == latest.id || it.session.start.date(zone) < latest.start.date(zone) }.takeLast(4)
+
+internal fun Analysis.assessStrengthProjection(exercise: String, latest: WorkoutSession, series: List<Attempt>): ProjectionAssessment {
+    val ex = data.exercises.singleOrNull { it.id == exercise } ?: return ProjectionAssessment(null, "Die Übungsdaten fehlen.")
+    val block = sessionProjectionBlock(latest, data.options.checkins[latest.id] == "Wenig Energie", ex.gear)
+    if (block != null) return ProjectionAssessment(null, block.reason, block)
+    val rows = projectionWindow(series, latest, zone)
+    if (rows.lastOrNull()?.session?.id != latest.id)
+        return ProjectionAssessment(null, "Für die zuletzt erfasste Einheit fehlen vergleichbare reguläre Sätze.")
+    return assessSessionProjection(rows, zone)
+}
+internal fun SessionProjection.representativePoint(series: List<Attempt>) = representativeForecast(series, this).next
 
 data class WeekMean(val monday: LocalDate, val grams: Double, val days: Int)
 

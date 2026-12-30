@@ -241,18 +241,20 @@ internal fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, onlineKnowled
                     "Welche Muskelgruppe fehlt laut Plan?",
                 )
             val options = a.data.options
+            val conclusionChip = "Trainingsfazit meiner letzten Einheit"
             val suggested =
                 when {
                     !options.memory -> null
                     options.topic == "Balance" -> chips[3]
                     options.topic == "Plan" -> chips[2]
                     options.topic == "Bilanz" -> chips[0]
+                    options.topic == "Fazit" -> conclusionChip
                     options.experience == "Erfahren" -> chips[1]
                     options.experience == "Einstieg" -> "Was soll ich heute trainieren?"
                     else -> null
                 }
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                (listOfNotNull(suggested) + chips).distinct().take(3).forEach { chip ->
+                (listOfNotNull(suggested) + listOf(chips[0], conclusionChip) + chips.drop(1)).distinct().take(3).forEach { chip ->
                     AssistChip(onClick = { send(chip) }, label = { Text(chip) }, modifier = Modifier.heightIn(min = 48.dp))
                 }
             }

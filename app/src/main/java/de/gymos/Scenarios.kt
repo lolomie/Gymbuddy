@@ -139,45 +139,31 @@ fun BodyTrend(data: Snapshot, today: LocalDate) {
 @Composable
 fun ForceTrend(stats: Analysis, id: String) {
     val latest = stats.efforts.lastOrNull { it.exercise == id } ?: return
-    val attempts = stats.series(id, latest.session.day)
-    val rows = attempts.takeLast(4)
-    if (rows.isEmpty()) return
-    val forecast = strengthForecast(rows, stats.zone)
+    val rows = projectionWindow(stats.series(id, latest.session.day), latest.session, stats.zone)
+    val assessed = stats.assessStrengthProjection(id, latest.session, rows)
+    val projection = assessed.projection
     Panel {
         Label(stats.data.exercise(id).label)
-        val last = rows.last()
-        if (last.sets.isEmpty()) {
-            Hint("Für diesen Vergleich fehlen normale Arbeitssätze.")
+        val last = rows.lastOrNull()
+        if (last == null || last.session.id != latest.session.id || last.sets.isEmpty()) {
+            Hint(assessed.reason ?: "Für diesen Vergleich fehlen normale Arbeitssätze.")
             return@Panel
         }
         Heading("${last.reps.sum()} Wdh.", 38)
         Hint(last.sets.joinToString { it.performance })
-        val comparable =
-            rows.takeLastWhile { it.complete && it.load == last.load && it.goal == last.goal }
+        val comparable = rows.takeLastWhile {
+            it.complete && it.load == last.load && it.goal == last.goal &&
+                it.sets.all { row -> row.valid() } && it.sets.map { row -> row.rir } == last.sets.map { row -> row.rir }
+        }
         Trend(
             comparable.map {
-                Point(
-                    it.session.start.date(stats.zone).short(),
-                    it.reps.sum().toDouble(),
-                    it.sets.joinToString { s -> s.performance },
-                )
+                Point(it.session.start.date(stats.zone).short(), it.reps.sum().toDouble(), it.sets.joinToString { s -> s.performance })
             },
-            forecast?.let { Point("Ausblick", it.next, "Bei gleichbleibender Last") },
+            projection?.let { Point("Ausblick", it.representativePoint(rows), "Rechenwert innerhalb der beobachteten Spanne; keine Laststeigerung") },
             "Wdh.",
         )
-        when {
-            last.complete && last.reps.all { it >= last.goal.high } ->
-                Hint("Obergrenze erreicht. Prüfe Last und Reserve im Rückblick.")
-            forecast == null ->
-                Hint(
-                    "Für eine Spanne braucht es vier gleichartige Einheiten mit Reserve, kurzen Abständen und gleichmäßiger Entwicklung."
-                )
-            forecast.next == forecast.last -> Text("Bei gleicher Last etwa wie zuletzt.")
-            else ->
-                Text(
-                    "Bei gleicher Last etwa ${min(forecast.last,forecast.next).fmt()}–${max(forecast.last,forecast.next).fmt()} Wdh. · mittlere Änderung aus drei Vergleichen."
-                )
-        }
+        if (projection == null) Hint(assessed.reason ?: "Noch keine belastbare Prognose verfügbar.")
+        else Text("Bei ${projection.load.fmt()} kg etwa ${projection.repetitionRange()} Gesamtwiederholungen. ${projection.samples} vergleichbare Versuche; Orientierung bei ähnlicher Tagesform, keine Garantie.")
     }
 }
 

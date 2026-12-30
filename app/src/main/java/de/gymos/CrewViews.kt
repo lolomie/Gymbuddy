@@ -155,6 +155,13 @@ internal fun CrewScreen(a: Analysis, vm: GymViewModel, client: CrewClient = vm.c
         }
         val me = page?.optString("id")
         val posts = page?.list("posts").orEmpty().filter { it.getLong("expires") > tick }
+        if (tab != "Profil") {
+            TextButton(onClick = {
+                discovered = null; searchComplete = false
+                audienceOpen = false; target = null
+                client.open(checkCapabilities = true)
+            }, enabled = !state.busy && recoveryOutput.isBlank()) { Text("Aktualisieren") }
+        }
         if (tab == "Profil") {
             Heading(page?.optString("name") ?: "Konto")
             val handle = page?.optString("username").orEmpty().takeUnless { it == "null" }.orEmpty()
@@ -197,9 +204,19 @@ internal fun CrewScreen(a: Analysis, vm: GymViewModel, client: CrewClient = vm.c
             }
         } else if (tab == "Freunde") {
             if (state.usernameAccounts) {
+                Heading("Anfragen an dich", 18)
+                val incoming = page?.list("incomingRequests").orEmpty()
+                if (incoming.isEmpty()) Hint("Noch keine offenen Anfragen.")
+                incoming.forEach { person ->
+                    val id = person.getString("id")
+                    Panel {
+                        Heading(person.getString("name")); Hint("@${person.optString("username")}")
+                        Primary("Annehmen", !state.busy) { client.run("friend_accept", JSONObject().put("other", id)) }
+                        Action("Ablehnen") { client.run("friend_decline", JSONObject().put("other", id)) }
+                        Confirm("Blockieren", "Dieses Profil blockieren?") { client.run("block", JSONObject().put("other", id)) }
+                    }
+                }
                 Heading("Freunde finden", 22)
-                val incomingCount = page.list("incomingRequests").size
-                if (incomingCount > 0) Hint("$incomingCount offene Anfragen")
                 Hint("Suche nach dem genauen Benutzernamen. Erst wenn die andere Person deine Anfrage akzeptiert, seid ihr verbunden.")
                 Field("Benutzername", searchUsername) {
                     searchUsername = it.trim().lowercase(java.util.Locale.ROOT).take(24)
@@ -221,18 +238,6 @@ internal fun CrewScreen(a: Analysis, vm: GymViewModel, client: CrewClient = vm.c
                             client.run("friend_request", JSONObject().put("username", handle)) { discovered = null; searchComplete = false; searchUsername = "" }
                         }
                         Confirm("Blockieren", "Dieses Profil blockieren?") { client.run("block", JSONObject().put("other", id)) { discovered = null; searchComplete = false } }
-                    }
-                }
-                Heading("Anfragen an dich", 18)
-                val incoming = page?.list("incomingRequests").orEmpty()
-                if (incoming.isEmpty()) Hint("Noch keine offenen Anfragen.")
-                incoming.forEach { person ->
-                    val id = person.getString("id")
-                    Panel {
-                        Heading(person.getString("name")); Hint("@${person.optString("username")}")
-                        Primary("Annehmen", !state.busy) { client.run("friend_accept", JSONObject().put("other", id)) }
-                        Action("Ablehnen") { client.run("friend_decline", JSONObject().put("other", id)) }
-                        Confirm("Blockieren", "Dieses Profil blockieren?") { client.run("block", JSONObject().put("other", id)) }
                     }
                 }
                 Heading("Gesendete Anfragen", 18)
@@ -339,6 +344,12 @@ internal fun CrewScreen(a: Analysis, vm: GymViewModel, client: CrewClient = vm.c
             val friends = page?.list("friends").orEmpty()
             if (tab == "Feed") {
                 Heading("Momente", 24)
+                val incomingCount = page.list("incomingRequests").size
+                if (state.usernameAccounts && incomingCount > 0) {
+                    TextButton(onClick = { tab = "Freunde" }, enabled = !state.busy && recoveryOutput.isBlank()) {
+                        Text(if (incomingCount == 1) "1 neue Freundschaftsanfrage" else "$incomingCount neue Freundschaftsanfragen")
+                    }
+                }
                 if (friends.isEmpty()) {
                     Panel {
                         Heading("Dein Feed wartet auf euch", 20)

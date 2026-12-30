@@ -4,13 +4,29 @@ import java.time.ZoneId
 import kotlin.math.abs
 
 internal data class SessionProjection(val samples: Int, val load: Double, val last: Int, val low: Int, val high: Int)
-internal data class ProjectionAssessment(val projection: SessionProjection?, val reason: String?)
+internal enum class ProjectionBlock(val reason: String) {
+    CONCERN("Bei möglichen Beschwerden wird keine Prognose angezeigt."),
+    LOW_ENERGY("Bei wenig Energie wird keine Prognose angezeigt."),
+    NON_COMPARABLE_GEAR("Bei dieser Übungsart ist ein Lastvergleich nicht zuverlässig."),
+}
+internal data class ProjectionAssessment(val projection: SessionProjection?, val reason: String?, val block: ProjectionBlock? = null)
+internal fun sessionHasConcern(session: WorkoutSession): Boolean {
+    val note = session.note.lowercase(java.util.Locale.ROOT)
+    return listOf("schmerz","verletz","schwind","atemnot","brustdruck","übelkeit","fieber","krank","tut weh","pain").any(note::contains)
+}
+internal fun sessionProjectionBlock(session: WorkoutSession, lowEnergy: Boolean, gear: String): ProjectionBlock? = when {
+    sessionHasConcern(session) -> ProjectionBlock.CONCERN
+    lowEnergy -> ProjectionBlock.LOW_ENERGY
+    gear in listOf("Körpergewicht", "Unterstützt") -> ProjectionBlock.NON_COMPARABLE_GEAR
+    else -> null
+}
+internal fun SessionProjection.repetitionRange() = if (low == high) low.toString() else "$low–$high"
 internal fun assessSessionProjection(series: List<Attempt>, zone: ZoneId): ProjectionAssessment {
     fun unavailable(reason: String) = ProjectionAssessment(null, reason)
     val rows = series.takeLast(4)
     val last = rows.lastOrNull() ?: return unavailable("Bestätigte reguläre Arbeitssätze fehlen.")
     val load = last.load ?: return unavailable("Bestätigte reguläre Arbeitssätze fehlen.")
-    if (!load.isFinite() || load <= 0 || !last.complete)
+    if (!load.isFinite() || load <= 0 || !last.goal.valid() || last.session.end == null || !last.complete)
         return unavailable("Vollständige reguläre Arbeitssätze mit gleicher Last fehlen.")
     if (last.sets.any { !it.valid() || (it.rir ?: 0) <= 0 })
         return unavailable("Für alle regulären Sätze muss eine positive Wiederholungsreserve erfasst sein.")
@@ -18,7 +34,7 @@ internal fun assessSessionProjection(series: List<Attempt>, zone: ZoneId): Proje
         return unavailable("Die letzte Einheit liegt außerhalb des vorgesehenen Wiederholungsbereichs.")
     if (last.reps.all { it >= last.goal.high })
         return unavailable("Der vorgesehene Wiederholungsbereich ist bereits vollständig erreicht.")
-    fun matches(attempt: Attempt) = attempt.complete && attempt.load == load && attempt.goal == last.goal &&
+    fun matches(attempt: Attempt) = attempt.session.end != null && attempt.complete && attempt.load == load && attempt.goal == last.goal &&
         attempt.sets.all { it.valid() && (it.rir ?: 0) > 0 } && attempt.sets.map { it.rir } == last.sets.map { it.rir } &&
         attempt.reps.all { it in attempt.goal.low..attempt.goal.high }
     var count = 1
@@ -49,7 +65,7 @@ internal fun Analysis.reviewCompleted(session: WorkoutSession): SessionReview? {
     val rows = sessionEfforts.flatMap { it.work }
     val lowEnergy = data.options.checkins[session.id] == "Wenig Energie"
     // Local conservative text gate only; not a diagnosis and no note leaves device.
-    val concern = listOf("schmerz","verletz","schwind","atemnot","brustdruck","übelkeit","fieber","krank","tut weh","pain").any { session.note.lowercase(java.util.Locale.ROOT).contains(it) }
+    val concern = sessionHasConcern(session)
     val review = sessionEfforts.map { e ->
         val current = data.attempt(session,e.exercise)
         // Same saved plan-day identity and exercise. Free sessions may compare only
@@ -58,10 +74,9 @@ internal fun Analysis.reviewCompleted(session: WorkoutSession): SessionReview? {
         val prior = attempts.lastOrNull()?.takeIf { p -> current != null && p.complete && current.complete && p.goal == current.goal && p.load == current.load && p.sets.all { it.rir != null } && p.sets.map { it.rir } == current.sets.map { it.rir } && session.start.date(zone).toEpochDay()-p.session.start.date(zone).toEpochDay() in 1L..LimitsV1.maximumGap.toLong() }
         val delta = if (prior != null && current != null) current.reps.sum()-prior.reps.sum() else null
         val ex = data.exercise(e.exercise)
+        val block = sessionProjectionBlock(session, lowEnergy, ex.gear)
         val assessment = when {
-            concern -> ProjectionAssessment(null, "Bei möglichen Beschwerden wird keine Prognose angezeigt.")
-            lowEnergy -> ProjectionAssessment(null, "Bei wenig Energie wird keine Prognose angezeigt.")
-            ex.gear in listOf("Körpergewicht", "Unterstützt") -> ProjectionAssessment(null, "Bei dieser Übungsart ist ein Lastvergleich nicht zuverlässig.")
+            block != null -> ProjectionAssessment(null, block.reason, block)
             current == null -> ProjectionAssessment(null, "Bestätigte reguläre Arbeitssätze fehlen.")
             else -> assessSessionProjection(attempts + current, zone)
         }
