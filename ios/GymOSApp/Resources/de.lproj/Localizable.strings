@@ -247,3 +247,8 @@
 "backup.error.size" = "Die Datei überschreitet das Größenlimit von 20 MiB. Es wurde nichts ersetzt.";
 "backup.error.restore" = "Wiederherstellung fehlgeschlagen. Die bisherigen lokalen Daten bleiben erhalten.";
 "backup.error.stale" = "Die lokalen Daten haben sich geändert. Wähle und prüfe die Sicherung erneut.";
+
+"common.expanded" = "Geöffnet";
+"common.collapsed" = "Geschlossen";
+"common.showDetails" = "Zeigt Details an";
+"common.hideDetails" = "Blendet Details aus";

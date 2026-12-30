@@ -247,3 +247,8 @@
 "backup.error.size" = "The file exceeds the 20 MiB limit. No data was replaced.";
 "backup.error.restore" = "Restore failed. Your previous local data remains unchanged.";
 "backup.error.stale" = "Local data changed. Select and review the backup again.";
+
+"common.expanded" = "Expanded";
+"common.collapsed" = "Collapsed";
+"common.showDetails" = "Shows details";
+"common.hideDetails" = "Hides details";

@@ -85,18 +85,23 @@ private struct CardioHistoryPage: View {
                         if let current {
                             if current.rows.isEmpty { GymHint(title: copy("cardio.empty")) }
                             ForEach(current.rows) { row in
-                                DisclosureGroup {
-                                    CardioRowDetails(row: row)
-                                    Button(copy("cardio.edit")) { editor = CardioEditRoute(row: row) }
-                                        .buttonStyle(.bordered).frame(minHeight: 48).disabled(model.busy).accessibilityIdentifier("cardio.edit.\(row.id)")
-                                    Button(copy("cardio.delete"), role: .destructive) { deleteTarget = row; showDelete = true }
-                                        .frame(minHeight: 48).disabled(model.busy).accessibilityIdentifier("cardio.delete.\(row.id)")
-                                } label: {
+                                let title = cardioLabel(row.modality, copy: copy)
+                                let date = cardioDisplayDate(row.day)?.formatted(.dateTime.year().month().day().locale(locale)) ?? "–"
+                                let subtitle = date + " · \(row.minutes) " + copy("cardio.min")
+                                GymExpandableRow(controlID: "cardio.expand.\(row.id)", rowLabel: title + " · " + subtitle) {
                                     VStack(alignment: .leading, spacing: 4) {
-                                        Text(cardioLabel(row.modality, copy: copy)).font(.headline)
-                                        GymHint(title: (cardioDisplayDate(row.day)?.formatted(.dateTime.year().month().day().locale(locale)) ?? "–") + " · \(row.minutes) " + copy("cardio.min"))
-                                    }.frame(minHeight: 48)
-                                }.accessibilityIdentifier("cardio.row.\(row.id)")
+                                        Text(title).font(.headline)
+                                        GymHint(title: subtitle)
+                                    }
+                                } detail: {
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        CardioRowDetails(row: row)
+                                        Button(copy("cardio.edit")) { editor = CardioEditRoute(row: row) }
+                                            .buttonStyle(.bordered).frame(minHeight: 48).disabled(model.busy).accessibilityIdentifier("cardio.edit.\(row.id)")
+                                        Button(copy("cardio.delete"), role: .destructive) { deleteTarget = row; showDelete = true }
+                                            .frame(minHeight: 48).disabled(model.busy).accessibilityIdentifier("cardio.delete.\(row.id)")
+                                    }
+                                }
                             }
                             if current.pageCount > 1 {
                                 let offset = current.page * current.pageSize

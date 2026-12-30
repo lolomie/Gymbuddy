@@ -29,7 +29,13 @@ struct LocalPlansView: View {
                 GymHint(title: copy("plan.next") + ": " + next.day.name + " · " + next.date.formatted(.dateTime.month().day().locale(locale)))
             } else { GymHint(title: copy("plan.noSchedule")) }
             ForEach(data.plans) { plan in
-                DisclosureGroup {
+                let status = copy(plan.enabled == false ? "plan.inactive" : "plan.active")
+                GymExpandableRow(controlID: "plan.expand.\(plan.id)", rowLabel: plan.name + " · " + status) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(plan.name).font(.headline)
+                        GymHint(title: status)
+                    }
+                } detail: {
                     VStack(alignment: .leading, spacing: 10) {
                         ForEach(data.days.filter { $0.plan == plan.id }) { day in
                             Text(dayName(day.weekday, locale: locale) + " · " + day.name).font(.headline)
@@ -44,12 +50,7 @@ struct LocalPlansView: View {
                         }.buttonStyle(.bordered).frame(minHeight: 48).disabled(model.busy)
                             .accessibilityIdentifier("plan.activation.\(plan.id)")
                     }.padding(.top, 8)
-                } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(plan.name).font(.headline)
-                        GymHint(title: copy(plan.enabled == false ? "plan.inactive" : "plan.active"))
-                    }.frame(minHeight: 48)
-                }.accessibilityIdentifier("plan.row.\(plan.id)")
+                }
             }
             Button { editorOpen = true } label: { Label(copy("plan.create"), systemImage: "plus.circle") }
                 .buttonStyle(.bordered).frame(minHeight: 48).accessibilityIdentifier("plan.create")

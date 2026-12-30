@@ -89,15 +89,31 @@ final class GymOSUITests: XCTestCase {
         let save = app.buttons["plan.saveInactive"]
         for _ in 0..<4 where !save.isHittable { app.swipeUp() }
         XCTAssertTrue(save.isEnabled); save.tap()
-        let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "plan.row.")).firstMatch
+        let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label BEGINSWITH %@",
+                                                  "plan.expand.", "Synthetic plan")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["Inactive"].exists)
+        XCTAssertEqual(row.label, "Synthetic plan · Inactive")
+        XCTAssertEqual(row.value as? String, "Collapsed")
+        let planID = String(row.identifier.dropFirst("plan.expand.".count))
+        let activation = app.buttons["plan.activation.\(planID)"]
+        XCTAssertFalse(activation.exists)
+        for _ in 0..<4 where !row.isHittable { app.swipeUp() }
+        XCTAssertTrue(row.isHittable); row.tap()
+        XCTAssertTrue(activation.waitForExistence(timeout: 5))
+        XCTAssertEqual(row.value as? String, "Expanded")
+        // The same clearly labeled control must also collapse and reopen the details.
         row.tap()
-        let activation = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "plan.activation.")).firstMatch
-        XCTAssertTrue(activation.waitForExistence(timeout: 5)); activation.tap()
-        XCTAssertTrue(app.staticTexts["Active"].waitForExistence(timeout: 5))
+        XCTAssertFalse(activation.exists)
+        XCTAssertEqual(row.value as? String, "Collapsed")
+        row.tap()
+        XCTAssertTrue(activation.waitForExistence(timeout: 5))
+        for _ in 0..<4 where !activation.isHittable { app.swipeUp() }
+        XCTAssertTrue(activation.isHittable); activation.tap()
+        let active = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Synthetic plan · Active"), object: row)
+        XCTAssertEqual(XCTWaiter.wait(for: [active], timeout: 5), .completed)
         app.terminate(); app.launch(); app.tabBars.buttons["Training"].tap()
-        XCTAssertTrue(app.staticTexts["Active"].waitForExistence(timeout: 15))
+        XCTAssertTrue(row.waitForExistence(timeout: 15))
+        XCTAssertEqual(row.label, "Synthetic plan · Active")
     }
 
     func testSyntheticCardioEntryEditAndDelete() {
@@ -117,19 +133,37 @@ final class GymOSUITests: XCTestCase {
         let save = app.buttons["cardio.save"]
         for _ in 0..<5 where !save.isHittable { app.swipeUp() }
         XCTAssertTrue(save.isEnabled); save.tap()
-        let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "cardio.row.")).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 8)); row.tap()
-        let edit = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "cardio.edit.")).firstMatch
-        XCTAssertTrue(edit.waitForExistence(timeout: 5)); edit.tap()
+        let initialRow = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label BEGINSWITH %@",
+                                                         "cardio.expand.", "Walking")).firstMatch
+        XCTAssertTrue(initialRow.waitForExistence(timeout: 8))
+        let cardioID = String(initialRow.identifier.dropFirst("cardio.expand.".count))
+        let row = app.buttons["cardio.expand.\(cardioID)"]
+        XCTAssertTrue(row.label.contains("7 min"))
+        XCTAssertEqual(row.value as? String, "Collapsed")
+        let edit = app.buttons["cardio.edit.\(cardioID)"]
+        XCTAssertFalse(edit.exists)
+        for _ in 0..<4 where !row.isHittable { app.swipeUp() }
+        XCTAssertTrue(row.isHittable); row.tap()
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        XCTAssertEqual(row.value as? String, "Expanded")
+        for _ in 0..<4 where !edit.isHittable { app.swipeUp() }
+        XCTAssertTrue(edit.isHittable); edit.tap()
         let edited = app.textFields["cardio.minutes"]
         XCTAssertTrue(edited.waitForExistence(timeout: 5)); edited.tap(); edited.typeText(XCUIKeyboardKey.delete.rawValue + "9")
         if done.exists && done.isHittable { done.tap() }
         for _ in 0..<5 where !save.isHittable { app.swipeUp() }
         save.tap()
         XCTAssertTrue(row.waitForExistence(timeout: 8))
-        let delete = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "cardio.delete.")).firstMatch
-        if !delete.exists { row.tap() }
-        XCTAssertTrue(delete.waitForExistence(timeout: 5)); delete.tap()
+        let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "9 min"), object: row)
+        XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 8), .completed)
+        let delete = app.buttons["cardio.delete.\(cardioID)"]
+        if !delete.exists {
+            for _ in 0..<4 where !row.isHittable { app.swipeUp() }
+            XCTAssertTrue(row.isHittable); row.tap()
+        }
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        for _ in 0..<4 where !delete.isHittable { app.swipeUp() }
+        XCTAssertTrue(delete.isHittable); delete.tap()
         let confirmedDelete = app.sheets.buttons["Delete cardio"].firstMatch
         XCTAssertTrue(confirmedDelete.waitForExistence(timeout: 5)); confirmedDelete.tap()
         XCTAssertTrue(app.staticTexts["No cardio in this period."].waitForExistence(timeout: 5))
