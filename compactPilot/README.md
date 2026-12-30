@@ -1,0 +1,8 @@
+# Standalone compact model laboratory (not the training app)
+
+Opt-in Gradle module: `-PcompactModelPilot=true :compactPilot:assembleDebug`.
+The application ID is `de.gymos.compactpilot`. The normal app does not depend on this module; release variants are disabled. The lab has no INTERNET permission, no workout database, no account, no automatic model download and no arbitrary prompt input. A user must explicitly consent and select a local file matching the fixed public artifact's exact size and SHA-256. Test-device access and the file import are separate future decisions; do not install this on a user's device or lower a RAM gate merely because the build passes.
+
+The native candidate is the fixed Qwen3 INT4 No-Think artifact in `PilotSpec`, tested here only with synthetic cases and a strict literal-match criterion. It is not a general German-quality or safety evaluation. The initial gate remains 5 GiB installed / 3 GiB available plus Android pressure and thermal checks; after allocation, the 768 MiB/system threshold is an abort condition, not a released lower start threshold. The separate process is bounded by the host and generation deadlines. Only typed diagnostic status and coarse sampled PSS may be displayed; no model response is logged, sent in IPC, stored or shown. Sampled PSS is not a peak-memory measurement.
+
+For emulator UI tests only, `-PcompactPilotSynthetic=true` excludes native `.so` files and blocks model requests before work. Never use that artifact for native inference. Tests must report native compile/unit/lint separately from synthetic UI and actual ARM inference. No device-native validation or installable production app is implied by passing this workflow.
