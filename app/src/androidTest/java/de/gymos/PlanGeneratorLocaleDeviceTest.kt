@@ -51,7 +51,7 @@ class PlanGeneratorLocaleDeviceTest {
             compose.onNodeWithContentDescription(t("Zurück","Back")).performClick()
             press(t("Dienstag","Tuesday")); press(t("Mittwoch","Wednesday")); press(t("Freitag","Friday")); press(t("60 Min.","60 min")); press(t("Weiter","Next"))
             press(t("Planvorschlag erstellen","Create plan suggestion"))
-            compose.onNodeWithText(t("Vorschau · lokal erstellt","Preview · created locally")).performScrollTo().assertExists()
+            compose.onNodeWithText(t("VORSCHAU · LOKAL ERSTELLT","PREVIEW · CREATED LOCALLY")).performScrollTo().assertExists()
             compose.onNodeWithText("Ganzkörper · 3 Tage").performScrollTo().assertExists()
             compose.onNodeWithText(t("Mo · Ganzkörper","Mon · Ganzkörper")).performScrollTo().assertExists()
             val note=t("Lokal erstellt. Zeit ist geschätzt, inklusive Aufwärmen. Übungen, Tempo und Last selbst anpassen; bei Beschwerden nicht weitertrainieren.","Created locally. Time is estimated, including warm-up. Adjust exercises, pace and load yourself; do not continue training if you have symptoms.")
