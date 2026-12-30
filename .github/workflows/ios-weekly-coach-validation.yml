@@ -1,0 +1,76 @@
+name: iOS weekly Coach validation
+
+on:
+  push:
+    branches: [ios-weekly-coach-20261230]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios-weekly-coach-validation.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-weekly-coach-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  swift-and-simulator:
+    if: github.event.repository.private == false
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Report installed Swift and Xcode
+        run: |
+          swift --version
+          xcodebuild -version
+          xcodebuild -showsdks
+      - name: Generate unsigned simulator project
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          cd ios
+          xcodegen generate --spec project.yml
+      - name: Compile exact native application for unsigned iOS Simulator
+        run: |
+          xcodebuild -project ios/GymOS.xcodeproj -scheme GymOS \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO build
+      - name: Native domain tests
+        run: swift test --package-path ios/GymCore
+      - name: Select an available iPhone simulator
+        id: simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          available = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'devices', 'available', '-j']))['devices']
+          destinations = subprocess.check_output(['xcodebuild', '-project', 'ios/GymOS.xcodeproj', '-scheme', 'GymOS', '-showdestinations'], text=True, stderr=subprocess.STDOUT)
+          print(destinations)
+          eligible = destinations.split('Ineligible destinations')[0]
+          for runtime in sorted(available, key=lambda x: tuple(int(n) for n in re.findall(r'\d+', x)), reverse=True):
+              if '.iOS-' not in runtime:
+                  continue
+              devices = [d for d in available[runtime] if d.get('isAvailable', False) and d['name'].startswith('iPhone') and d['udid'] in eligible]
+              if devices:
+                  device = sorted(devices, key=lambda d: ('SE' not in d['name'], '16e' not in d['name'], d['name']))[0]
+                  print('Selected simulator:', device['name'], runtime)
+                  with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+                      out.write('udid=' + device['udid'] + '\n')
+                  break
+          else:
+              raise SystemExit('No available iPhone simulator compatible with selected Xcode')
+          PY
+      - name: Run nine synthetic iPhone simulator UI tests
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          xcodebuild -project ios/GymOS.xcodeproj -scheme GymOS \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
+            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO \
+            -only-testing:GymOSUITests/GymOSUITests test
