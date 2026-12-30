@@ -192,9 +192,12 @@ private struct CardioRowDetails: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let meters = row.distanceMeters { Text(copy("cardio.distance") + ": " + (Double(meters)/1000).formatted(.number.locale(locale)) + " km") }
-            else if row.modality.acceptsDistance { GymHint(title: copy("cardio.distanceUnknown")) }
+            else if row.modality.acceptsDistance {
+                GymHint(title: copy("cardio.distanceUnknown"))
+                    .accessibilityIdentifier("cardio.distanceUnknown.\(row.id)")
+            }
             if let intensity = row.intensity { Text(copy("cardio.intensity") + ": \(intensity)/10") }
-            if !row.note.isEmpty { Text(row.note).font(.subheadline) }
+            if !row.note.isEmpty { Text(row.note).font(.subheadline).accessibilityIdentifier("cardio.note.\(row.id)") }
         }.padding(.vertical, 6)
     }
 }
@@ -275,7 +278,10 @@ private struct CardioEditor: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button(copy("cardio.cancel")) { dismiss() } }
-            ToolbarItemGroup(placement: .keyboard) { Spacer(); Button(copy("common.done")) { field = nil } }
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer(); Button(copy("common.done")) { field = nil }
+                    .accessibilityIdentifier("cardio.dismissKeyboard")
+            }
         }
         .onAppear {
             if locale.decimalSeparator == "," { distance = distance.replacingOccurrences(of: ".", with: ",") }
