@@ -127,57 +127,59 @@ final class GymOSUITests: XCTestCase {
         XCTAssertEqual(row.label, "Synthetic plan · Active")
     }
 
-    func testSyntheticCardioEntryEditAndDelete() {
+    func testSyntheticCardioEntryEditAndDelete() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-gym.ios.language", "en"]
-        app.launch(); app.tabBars.buttons["Today"].tap()
-        let open = app.buttons["cardio.open"]
-        XCTAssertTrue(open.waitForExistence(timeout: 20))
-        for _ in 0..<4 where !open.isHittable { app.swipeUp() }
-        open.tap(); app.buttons["cardio.add"].tap()
+        app.launch()
+        try openCardioHistory(app)
+        let rowQuery = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "cardio.expand."))
+        let before = try waitForCardioRowSnapshot(app, query: rowQuery)
+        let marker = "QA cardio \(UUID().uuidString)"
+        try uniqueHittable(app.buttons.matching(identifier: "cardio.add"), description: "Add synthetic cardio").tap()
         let picker = app.buttons["cardio.modality"]
-        XCTAssertTrue(picker.waitForExistence(timeout: 5)); picker.tap()
-        app.buttons["Walking"].tap()
+        guard picker.waitForExistence(timeout: 5), picker.isHittable else { throw NativeBackupTestError.fixtureMismatch }
+        picker.tap()
+        try uniqueHittable(app.buttons.matching(NSPredicate(format: "label == %@", "Walking")), description: "Walking modality").tap()
         let minutes = app.textFields["cardio.minutes"]
-        minutes.tap(); minutes.typeText("7") // fictional test fixture only
-        let done = app.buttons["Done"].firstMatch; if done.exists && done.isHittable { done.tap() }
+        guard minutes.waitForExistence(timeout: 5), minutes.isHittable else { throw NativeBackupTestError.fixtureMismatch }
+        minutes.tap(); minutes.typeText("7")
+        try closeKeyboardIfPresent(app)
+        let note = app.descendants(matching: .any).matching(identifier: "cardio.note").firstMatch
+        try ensureReachable(note, in: app, direction: .up)
+        note.tap(); note.typeText(marker)
+        try closeKeyboardIfPresent(app)
         let save = app.buttons["cardio.save"]
-        for _ in 0..<5 where !save.isHittable { app.swipeUp() }
-        XCTAssertTrue(save.isEnabled); save.tap()
-        let initialRow = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label BEGINSWITH %@",
-                                                         "cardio.expand.", "Walking")).firstMatch
-        XCTAssertTrue(initialRow.waitForExistence(timeout: 8))
+        try ensureReachable(save, in: app, direction: .up)
+        guard save.isEnabled else { throw NativeBackupTestError.fixtureMismatch }; save.tap()
+        let initialRow = try XCTUnwrap(waitForNewCardioRow(rowQuery, excluding: before, duration: "7 min"), "Exactly one new synthetic cardio row")
         let cardioID = String(initialRow.identifier.dropFirst("cardio.expand.".count))
+        guard UUID(uuidString: cardioID) != nil, !before.contains(initialRow.identifier) else { throw NativeBackupTestError.fixtureMismatch }
         let row = app.buttons["cardio.expand.\(cardioID)"]
-        XCTAssertTrue(row.label.contains("7 min"))
-        XCTAssertEqual(row.value as? String, "Collapsed")
-        let edit = app.buttons["cardio.edit.\(cardioID)"]
-        XCTAssertFalse(edit.exists)
-        for _ in 0..<4 where !row.isHittable { app.swipeUp() }
-        XCTAssertTrue(row.isHittable); row.tap()
-        XCTAssertTrue(edit.waitForExistence(timeout: 5))
-        XCTAssertEqual(row.value as? String, "Expanded")
-        for _ in 0..<4 where !edit.isHittable { app.swipeUp() }
-        XCTAssertTrue(edit.isHittable); edit.tap()
+        guard row.label.contains("7 min"), row.value as? String == "Collapsed" else { throw NativeBackupTestError.fixtureMismatch }
+        let editQuery = app.buttons.matching(identifier: "cardio.edit.\(cardioID)")
+        XCTAssertFalse(editQuery.firstMatch.exists)
+        try verifyOwnedCardio(app, id: cardioID, marker: marker, duration: "7 min")
+        guard row.value as? String == "Expanded" else { throw NativeBackupTestError.fixtureMismatch }
+        try ensureReachable(editQuery.firstMatch, in: app, direction: .up)
+        try uniqueHittable(editQuery, description: "Owned cardio edit").tap()
         let edited = app.textFields["cardio.minutes"]
-        XCTAssertTrue(edited.waitForExistence(timeout: 5)); edited.tap(); edited.typeText(XCUIKeyboardKey.delete.rawValue + "9")
-        if done.exists && done.isHittable { done.tap() }
-        for _ in 0..<5 where !save.isHittable { app.swipeUp() }
-        save.tap()
-        XCTAssertTrue(row.waitForExistence(timeout: 8))
-        let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "9 min"), object: row)
-        XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 8), .completed)
-        let delete = app.buttons["cardio.delete.\(cardioID)"]
-        if !delete.exists {
-            for _ in 0..<4 where !row.isHittable { app.swipeUp() }
-            XCTAssertTrue(row.isHittable); row.tap()
+        guard edited.waitForExistence(timeout: 5), edited.value as? String == "7" else { throw NativeBackupTestError.fixtureMismatch }
+        edited.tap(); edited.typeText(XCUIKeyboardKey.delete.rawValue + "9")
+        guard edited.value as? String == "9" else { throw NativeBackupTestError.fixtureMismatch }
+        try closeKeyboardIfPresent(app)
+        try ensureReachable(save, in: app, direction: .up)
+        guard save.isEnabled else { throw NativeBackupTestError.fixtureMismatch }; save.tap()
+        try verifyOwnedCardio(app, id: cardioID, marker: marker, duration: "9 min")
+        let deleteQuery = app.buttons.matching(identifier: "cardio.delete.\(cardioID)")
+        try ensureReachable(deleteQuery.firstMatch, in: app, direction: .up)
+        try uniqueHittable(deleteQuery, description: "Owned cardio delete").tap()
+        try tapVisibleModalAction(app, dialogTitle: "Delete this cardio session?", actionTitle: "Delete cardio")
+        let gone = NSPredicate(format: "exists == false")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: gone, object: row)], timeout: 10), .completed)
+        XCTAssertEqual(try waitForCardioRowSnapshot(app, query: rowQuery), before, "Only the owned synthetic cardio row was removed")
+        if before.isEmpty {
+            XCTAssertTrue(app.staticTexts["No cardio in this period."].waitForExistence(timeout: 5))
         }
-        XCTAssertTrue(delete.waitForExistence(timeout: 5))
-        for _ in 0..<4 where !delete.isHittable { app.swipeUp() }
-        XCTAssertTrue(delete.isHittable); delete.tap()
-        let confirmedDelete = app.sheets.buttons["Delete cardio"].firstMatch
-        XCTAssertTrue(confirmedDelete.waitForExistence(timeout: 5)); confirmedDelete.tap()
-        XCTAssertTrue(app.staticTexts["No cardio in this period."].waitForExistence(timeout: 5))
     }
 
     func testCrewGermanAccessibilityNavigation() {
@@ -431,8 +433,7 @@ final class GymOSUITests: XCTestCase {
         try ensureReachable(deleteQuery.firstMatch, in: app, direction: .up)
         try uniqueHittable(deleteQuery, description: "Owned fixture delete").tap()
         guard app.staticTexts["Delete this cardio session?"].firstMatch.waitForExistence(timeout: 5) else { throw NativeBackupTestError.fixtureMismatch }
-        let confirmation = try uniqueHittable(app.sheets.buttons.matching(NSPredicate(format: "label == %@", "Delete cardio")), description: "Owned fixture delete confirmation")
-        confirmation.tap()
+        try tapVisibleModalAction(app, dialogTitle: "Delete this cardio session?", actionTitle: "Delete cardio")
         let gone = NSPredicate(format: "exists == false")
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: gone, object: app.buttons["cardio.expand.\(fixtureID)"])], timeout: 10), .completed)
         XCTAssertEqual(try waitForCardioRowSnapshot(app, query: rowQuery), before, "Only the owned fixture row was removed")
@@ -519,7 +520,9 @@ final class GymOSUITests: XCTestCase {
         return nil
     }
     private func verifyOwnedCardio(_ app: XCUIApplication, id: String, marker: String, duration: String) throws {
-        guard UUID(uuidString: id) != nil, marker.hasPrefix("QA backup ") else { throw NativeBackupTestError.fixtureMismatch }
+        let markerPrefixes = ["QA backup ", "QA cardio "]
+        guard UUID(uuidString: id) != nil,
+              markerPrefixes.contains(where: { marker.hasPrefix($0) && UUID(uuidString: String(marker.dropFirst($0.count))) != nil }) else { throw NativeBackupTestError.fixtureMismatch }
         let rowQuery = app.buttons.matching(identifier: "cardio.expand.\(id)")
         let row = rowQuery.firstMatch
         guard row.waitForExistence(timeout: 10), rowQuery.count == 1,
@@ -559,14 +562,38 @@ final class GymOSUITests: XCTestCase {
         try uniqueHittable(entry, description: "Backup import").tap()
     }
     private func tapBackupDialogAction(_ app: XCUIApplication, identifier: String, title: String) throws {
-        let exactQuery = app.buttons.matching(identifier: identifier)
-        if exactQuery.firstMatch.waitForExistence(timeout: 2) {
-            try uniqueHittable(exactQuery, description: identifier).tap(); return
+        // Restrict each action to its intended, visible confirmation dialog; never use a global
+        // identifier query (SwiftUI can expose multiple accessibility representations).
+        let dialogTitle: String
+        switch (identifier, title) {
+        case ("backup.confirmExport", "Export JSON"): dialogTitle = "Save unencrypted backup?"
+        case ("backup.cancelConfirmation", "Cancel"), ("backup.confirmReplace", "Replace local data"): dialogTitle = "Replace all local data?"
+        default: throw NativeBackupTestError.unreachable("Unexpected confirmation action")
         }
-        // SwiftUI confirmationDialog sometimes exposes only the localized action name.
-        // Fallback is restricted to one reachable action in the actual modal sheet.
-        let modalAction = app.sheets.buttons.matching(NSPredicate(format: "label == %@", title))
-        try uniqueHittable(modalAction, description: "Modal \(title)").tap()
+        try tapVisibleModalAction(app, dialogTitle: dialogTitle, actionTitle: title)
+    }
+    private func tapVisibleModalAction(_ app: XCUIApplication, dialogTitle: String, actionTitle: String) throws {
+        let deadline = Date().addingTimeInterval(6)
+        var lastCounts = "not observed"
+        repeat {
+            // Actual typed sheet/alert containers only, with the exact dialog title.
+            let modalCandidates = (app.sheets.allElementsBoundByIndex + app.alerts.allElementsBoundByIndex)
+                .filter { $0.exists && ($0.label == dialogTitle || $0.staticTexts.matching(NSPredicate(format: "label == %@", dialogTitle)).count == 1) }
+            let candidates = modalCandidates.flatMap {
+                $0.buttons.matching(NSPredicate(format: "label == %@", actionTitle)).allElementsBoundByIndex
+            }
+            let reachable = candidates.filter { $0.exists && $0.isEnabled && $0.isHittable }
+            // Never deduplicate by frame or pick an arbitrary first accessibility match.
+            // If one actual modal contains exactly one enabled/hittable action of the requested label,
+            // hidden duplicate representations do not create an alternate reachable target.
+            if modalCandidates.count == 1, reachable.count == 1, let action = reachable.first {
+                action.tap(); return
+            }
+            lastCounts = "modalCount=\(modalCandidates.count), matchingButtonCount=\(candidates.count), reachableButtonCount=\(reachable.count)"
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        } while Date() < deadline
+        // Fixed test-route text + counts only, never dump a screen or personal data.
+        throw NativeBackupTestError.unreachable("Modal \(actionTitle) (\(lastCounts))")
     }
     private func openReplaceConfirmation(_ app: XCUIApplication) throws {
         let replaceQuery = app.buttons.matching(identifier: "backup.replace")
