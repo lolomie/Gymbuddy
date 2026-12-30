@@ -199,13 +199,25 @@ final class GymOSUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-gym.ios.language", "en"]
         app.launch(); app.tabBars.buttons["Coach"].tap()
-        let field = app.descendants(matching: .any).matching(identifier: "knowledge.question").firstMatch
+        let field = app.textFields["knowledge.question"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         for _ in 0..<4 where !field.isHittable { app.swipeUp() }
-        XCTAssertTrue(field.isHittable); field.tap(); field.typeText("What does RIR mean?")
-        let ask = app.buttons["knowledge.ask"]
-        for _ in 0..<3 where !ask.isHittable { app.swipeUp() }
-        XCTAssertTrue(ask.isEnabled); XCTAssertTrue(ask.isHittable); ask.tap()
+        XCTAssertTrue(field.isHittable, "Question field must be reachable on a compact screen")
+        field.tap(); field.typeText("What does RIR mean?")
+        XCTAssertEqual(field.value as? String, "What does RIR mean?", "Verify actual input before submit")
+        // Native keyboard action is reachable even when the primary button is covered.
+        let keyboard = app.keyboards.firstMatch
+        if keyboard.exists {
+            let search = keyboard.buttons.matching(NSPredicate(format: "label ==[c] %@ OR identifier ==[c] %@", "Search", "Search")).firstMatch
+            XCTAssertTrue(search.waitForExistence(timeout: 5), "Search key must be exposed on the software keyboard")
+            XCTAssertTrue(search.isHittable, "Search key must be reachable")
+            search.tap()
+        } else {
+            // No software keyboard: exercise the same Return action with hardware input.
+            field.typeText("\n")
+        }
+        let keyboardHidden = NSPredicate(format: "exists == false")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: keyboardHidden, object: keyboard)], timeout: 5), .completed, "Submitting must dismiss the software keyboard")
         let answer = app.staticTexts["knowledge.answer.rir"]
         XCTAssertTrue(answer.waitForExistence(timeout: 5))
         XCTAssertTrue(answer.label.contains("technically sound repetitions"))
@@ -215,8 +227,24 @@ final class GymOSUITests: XCTestCase {
         // Never tap a source in CI: external browsing must be a deliberate real-user action.
         for _ in 0..<4 where !field.isHittable { app.swipeDown() }
         XCTAssertTrue(field.isHittable); field.tap(); field.typeText("My knee hurts")
-        for _ in 0..<3 where !ask.isHittable { app.swipeUp() }
-        XCTAssertTrue(ask.isHittable); ask.tap()
+        XCTAssertEqual(field.value as? String, "My knee hurts")
+        if keyboard.exists {
+            let done = app.buttons["knowledge.dismissKeyboard"]
+            XCTAssertTrue(done.waitForExistence(timeout: 5), "Accessible dismiss affordance must be present")
+            XCTAssertTrue(done.isHittable, "Dismiss action must be reachable with keyboard open")
+            done.tap()
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: keyboardHidden, object: keyboard)], timeout: 5), .completed, "Dismiss action must hide the software keyboard")
+            // Dismiss preserves the draft but changes neither the answer nor the unsupported state.
+            XCTAssertEqual(field.value as? String, "My knee hurts")
+            XCTAssertFalse(app.staticTexts["knowledge.unsupported"].exists)
+            let ask = app.buttons["knowledge.ask"]
+            for _ in 0..<4 where !ask.isHittable { app.swipeUp() }
+            XCTAssertTrue(ask.isEnabled, "Primary button accepts the nonempty draft")
+            XCTAssertTrue(ask.isHittable, "Primary button must be reachable after dismissing keyboard")
+            ask.tap()
+        } else {
+            field.typeText("\n")
+        }
         XCTAssertTrue(app.staticTexts["knowledge.unsupported"].waitForExistence(timeout: 5))
         XCTAssertFalse(answer.exists)
         XCTAssertFalse(source.exists)

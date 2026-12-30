@@ -10,14 +10,21 @@ struct CoachKnowledgeCard: View {
     @State private var selected: CoachKnowledgeTopic?
     @State private var unsupported = false
 
+    private var hasQuestion: Bool {
+        !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     var body: some View {
         GymCard {
             Text(copy("knowledge.heading")).font(.headline).accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("knowledge.heading")
             GymHint(title: copy("knowledge.detail"))
-            TextField(copy("knowledge.question"), text: $question, axis: .vertical)
-                .lineLimit(1...3)
+            // The closed grammar accepts one line. The native Search action also works
+            // when the onscreen keyboard covers the card or a hardware keyboard is attached.
+            TextField(copy("knowledge.question"), text: $question)
                 .textFieldStyle(.roundedBorder)
+                .submitLabel(.search)
+                .onSubmit(answerQuestion)
                 .focused($questionFocused)
                 .accessibilityLabel(copy("knowledge.question"))
                 .accessibilityIdentifier("knowledge.question")
@@ -29,7 +36,7 @@ struct CoachKnowledgeCard: View {
                 }
             Button(action: answerQuestion) { Text(copy("knowledge.ask")) }
                 .buttonStyle(GymPrimaryStyle())
-                .disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(!hasQuestion)
                 .accessibilityIdentifier("knowledge.ask")
             Menu {
                 ForEach(CoachKnowledgeTopic.allCases) { topic in
@@ -50,6 +57,14 @@ struct CoachKnowledgeCard: View {
                     .accessibilityIdentifier("knowledge.unsupported")
             }
             if let selected, question.isEmpty { answer(selected) }
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                // Dismiss without submitting, discarding, or persisting the typed question.
+                Button(copy("common.done")) { questionFocused = false }
+                    .accessibilityIdentifier("knowledge.dismissKeyboard")
+            }
         }
         .onDisappear { question = ""; selected = nil; unsupported = false; questionFocused = false }
         .onChange(of: copy.language.rawValue) { _, _ in
@@ -84,6 +99,9 @@ struct CoachKnowledgeCard: View {
     }
 
     private func answerQuestion() {
+        // Unlike the button, Return can be pressed with an empty field. Keep a prior
+        // unsupported notice (e.g. over-limit input) intact and just dismiss the keyboard.
+        guard hasQuestion else { questionFocused = false; return }
         let topic = CoachKnowledge.recognize(question, language: copy.language == .de ? .de : .en)
         question = ""; questionFocused = false
         selected = topic; unsupported = topic == nil
