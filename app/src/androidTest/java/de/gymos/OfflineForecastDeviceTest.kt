@@ -71,7 +71,9 @@ class OfflineForecastDeviceTest {
                 compose.onNodeWithText("Deine Frage").performTextInput("Prognose Bankdrücken")
                 compose.onNodeWithContentDescription("Frage senden").performClick()
                 compose.waitUntil(10_000){compose.onAllNodesWithText(expected,substring=true).fetchSemanticsNodes().isNotEmpty()}
-                compose.onNodeWithText(expected,substring=true).performScrollTo().assertExists()
+                // After IME reflow, wait for the fresh semantics tree; do not scroll a detached owner.
+                compose.waitForIdle()
+                compose.onNodeWithText(expected,substring=true).assertExists()
                 compose.onNodeWithText("Geräte-KI wird geprüft und vorbereitet …").assertDoesNotExist()
                 compose.onNodeWithText("Cloud-Frage vorbereiten").assertDoesNotExist()
             }
