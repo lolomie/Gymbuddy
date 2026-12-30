@@ -284,7 +284,7 @@ struct ReviewDetails: View {
     }
 }
 
-private func projectionReasonText(_ reason: ProjectionUnavailableReason, copy: AppCopy) -> String {
+func projectionReasonText(_ reason: ProjectionUnavailableReason, copy: AppCopy) -> String {
     switch reason {
     case .noRegularSets: return copy("review.reason.noRegularSets")
     case .incompleteUniformRegularSets: return copy("review.reason.incomplete")

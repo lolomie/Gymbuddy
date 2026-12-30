@@ -288,3 +288,33 @@
 "knowledge.topic.cardio.answer" = "Endurance activities such as walking or cycling support general fitness and health. Strength and endurance training serve different, complementary goals.";
 "knowledge.topic.strength.label" = "Strength training";
 "knowledge.topic.strength.answer" = "Strength training uses resistance to develop strength and muscle size through regular loading. Different equipment and training formats can be effective.";
+
+/* Deterministic local weekly review. */
+"weekly.period" = "Report period";
+"weekly.current" = "This week";
+"weekly.previous" = "Last week";
+"weekly.inProgress" = "Current week through today, not complete yet.";
+"weekly.complete" = "Completed calendar week.";
+"weekly.recordedOnly" = "Recorded, completed workouts only, by start date. Missing logs do not prove missed training.";
+"weekly.unavailable" = "The week review is unavailable.";
+"weekly.noStrength" = "No completed strength workouts recorded in this period.";
+"weekly.strengthSessions" = "Strength workouts";
+"weekly.strengthDays" = "Strength training days";
+"weekly.workingSets" = "Confirmed working sets";
+"weekly.volume" = "Lifted weight (working sets)";
+"weekly.strengthMinutes" = "Logged workout duration (min.)";
+"weekly.priorCount" = "Previous full week (strength workouts)";
+"weekly.comparisonLimit" = "Comparison of recorded sessions, not proof of performance improvement.";
+"weekly.cardioHeading" = "Cardio separately";
+"weekly.noCardio" = "No cardio sessions recorded in this period.";
+"weekly.cardioSessions" = "Cardio sessions";
+"weekly.cardioMinutes" = "Cardio minutes";
+"weekly.cardioSeparate" = "Cardio is not counted as strength volume or working sets.";
+"weekly.outlook" = "Next step from training data";
+"weekly.baseline" = "No recorded strength workouts to compare. For your next planned strength workout, record the actual sets and repetitions.";
+"weekly.noWork" = "No comparable confirmed working sets are available from the latest workout. No projection.";
+"weekly.historical" = "This is a historical report. Newer completed workouts exist; no outdated recommendation.";
+"weekly.active" = "A workout is still active. The outlook waits until it is completed.";
+"weekly.uncertain" = "Overlapping or not-yet-completed earlier records prevent a reliable comparison.";
+"weekly.latest" = "Based on the latest completed strength workout";
+"weekly.withheld" = "The conservative recommendation takes priority. No additional projection.";

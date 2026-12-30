@@ -191,7 +191,7 @@ struct CoachPreview: View {
             CoachKnowledgeCard()
             if let last = model.readState?.index.history.first { AsyncCompletedReview(sessionID: last.id) }
             else { GymHint(title: copy("review.empty")) }
-            GymFeatureNotice(title: copy("coach.review"), detail: copy("coach.review.detail"), icon: "calendar")
+            WeeklyCoachCard()
         }
     }
 }

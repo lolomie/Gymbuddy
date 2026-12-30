@@ -288,3 +288,33 @@
 "knowledge.topic.cardio.answer" = "Ausdaueraktivitäten wie Gehen oder Radfahren unterstützen allgemeine Fitness und Gesundheit. Kraft- und Ausdauertraining erfüllen unterschiedliche, sich ergänzende Ziele.";
 "knowledge.topic.strength.label" = "Krafttraining";
 "knowledge.topic.strength.answer" = "Krafttraining nutzt Widerstand, um Kraft und Muskelgröße durch regelmäßige Belastung zu entwickeln. Unterschiedliche Geräte und Trainingsformen können wirksam sein.";
+
+/* Deterministic local weekly review. */
+"weekly.period" = "Berichtszeitraum";
+"weekly.current" = "Diese Woche";
+"weekly.previous" = "Letzte Woche";
+"weekly.inProgress" = "Laufende Woche bis heute, noch nicht vollständig.";
+"weekly.complete" = "Abgeschlossene Kalenderwoche.";
+"weekly.recordedOnly" = "Nur gespeicherte und abgeschlossene Einheiten, nach Startdatum. Fehlende Einträge sind kein Beleg für ausgelassenes Training.";
+"weekly.unavailable" = "Der Wochenrückblick ist nicht verfügbar.";
+"weekly.noStrength" = "Keine abgeschlossenen Krafteinheiten in diesem Zeitraum gespeichert.";
+"weekly.strengthSessions" = "Krafteinheiten";
+"weekly.strengthDays" = "Krafttrainingstage";
+"weekly.workingSets" = "Bestätigte Arbeitssätze";
+"weekly.volume" = "Bewegtes Gewicht (Arbeitssätze)";
+"weekly.strengthMinutes" = "Erfasste Einheitsdauer (Min.)";
+"weekly.priorCount" = "Vorherige volle Woche (Krafteinheiten)";
+"weekly.comparisonLimit" = "Vergleich gespeicherter Einheiten, kein Beleg für Leistungssteigerung.";
+"weekly.cardioHeading" = "Ausdauer getrennt";
+"weekly.noCardio" = "Keine Ausdauereinträge in diesem Zeitraum gespeichert.";
+"weekly.cardioSessions" = "Ausdauereinheiten";
+"weekly.cardioMinutes" = "Ausdauer-Minuten";
+"weekly.cardioSeparate" = "Ausdauer wird nicht als Kraftvolumen oder Arbeitssatz gezählt.";
+"weekly.outlook" = "Nächster Schritt aus Trainingsdaten";
+"weekly.baseline" = "Es fehlen gespeicherte Krafteinheiten für einen Vergleich. Erfasse bei deiner nächsten geplanten Krafteinheit die tatsächlichen Sätze und Wiederholungen.";
+"weekly.noWork" = "Keine vergleichbaren bestätigten Arbeitssätze der letzten Einheit verfügbar. Keine Prognose.";
+"weekly.historical" = "Das ist ein historischer Bericht. Neuere abgeschlossene Einheiten sind vorhanden; keine veraltete Empfehlung.";
+"weekly.active" = "Eine Einheit ist noch aktiv. Der Ausblick wartet auf den Abschluss.";
+"weekly.uncertain" = "Zeitlich überlappende oder noch nicht abgeschlossene frühere Einträge verhindern einen zuverlässigen Vergleich.";
+"weekly.latest" = "Bezug: letzte abgeschlossene Krafteinheit";
+"weekly.withheld" = "Vorsichtige Empfehlung hat Vorrang. Keine zusätzliche Prognose.";

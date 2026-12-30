@@ -69,6 +69,17 @@ final class GymOSUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Volume: 500 kg"].firstMatch.waitForExistence(timeout: 5))
         app.terminate(); app.launch(); app.tabBars.buttons["Progress"].tap()
         XCTAssertTrue(app.staticTexts["Volume: 500 kg"].firstMatch.waitForExistence(timeout: 15))
+        // Reuse this test's own persisted strength fixture; do not write another workout.
+        app.tabBars.buttons["Coach"].tap()
+        let volume = app.descendants(matching: .any).matching(identifier: "weekly.volume").firstMatch
+        for _ in 0..<12 where !volume.isHittable { app.swipeUp() }
+        XCTAssertTrue(volume.waitForExistence(timeout: 10), "Weekly read projection must include the saved workout")
+        let formatted = (volume.value as? String ?? "").replacingOccurrences(of: " kg", with: "").replacingOccurrences(of: ",", with: "")
+        XCTAssertGreaterThanOrEqual(Double(formatted) ?? -1, 500)
+        let working = app.descendants(matching: .any).matching(identifier: "weekly.workingSets").firstMatch
+        XCTAssertGreaterThanOrEqual(Int(working.value as? String ?? "") ?? -1, 1)
+        let status = app.staticTexts["weekly.windowStatus"]
+        XCTAssertTrue(status.exists); XCTAssertTrue(status.label.contains("not complete yet"))
     }
 
     func testPlanDraftSaveAndExplicitActivation() {
@@ -271,6 +282,31 @@ final class GymOSUITests: XCTestCase {
         for _ in 0..<6 where !answer.isHittable { app.swipeUp() }
         XCTAssertTrue(answer.label.contains("technisch saubere Wiederholungen"))
         XCTAssertTrue(app.staticTexts["knowledge.limit.FIT-RIR-2024"].exists)
+        XCTAssertTrue(app.tabBars.buttons["Fortschritt"].exists)
+    }
+
+
+    func testWeeklyCoachGermanLargeTextPeriodAndCardioSeparate() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(de)", "-AppleLocale", "de_DE", "-gym.ios.language", "de", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch(); app.tabBars.buttons["Coach"].tap()
+        let picker = app.buttons["weekly.period"]
+        for _ in 0..<14 where !picker.isHittable { app.swipeUp() }
+        XCTAssertTrue(picker.waitForExistence(timeout: 10)); XCTAssertTrue(picker.isHittable)
+        let status = app.staticTexts["weekly.windowStatus"]
+        XCTAssertTrue(status.waitForExistence(timeout: 10)); XCTAssertTrue(status.label.contains("noch nicht vollständig"))
+        let range = app.staticTexts["weekly.range"]
+        XCTAssertTrue(range.exists); let currentRange = range.label
+        picker.tap()
+        let previous = app.buttons["Letzte Woche"]
+        XCTAssertTrue(previous.waitForExistence(timeout: 5)); previous.tap()
+        let previousStatus = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Abgeschlossene Kalenderwoche."), object: status)
+        XCTAssertEqual(XCTWaiter.wait(for: [previousStatus], timeout: 10), .completed)
+        XCTAssertNotEqual(range.label, currentRange)
+        let cardio = app.staticTexts["Ausdauer getrennt"]
+        for _ in 0..<12 where !cardio.isHittable { app.swipeUp() }
+        XCTAssertTrue(cardio.exists)
+        XCTAssertTrue(app.staticTexts["Ausdauer wird nicht als Kraftvolumen oder Arbeitssatz gezählt."].exists)
         XCTAssertTrue(app.tabBars.buttons["Fortschritt"].exists)
     }
 
