@@ -1,0 +1,85 @@
+name: GYM.OS local coach wire contract (synthetic)
+on:
+  push:
+    branches: [consolidated-release-safety-v25-20261230]
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare disposable Android SDK components
+        run: |
+          set -euo pipefail
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          "$sdkmanager" --install "platform-tools" "platforms;android-36" "build-tools;35.0.0"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.12.0'
+      - name: Warm offline Android dependencies and compile dormant codec
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -f local.properties
+          # Missing fixture variables deliberately skip the wire test in normal test runs.
+          ./gradlew --no-daemon :app:testDebugUnitTest --tests de.gymos.PublicCoachWireContractTest :app:lintDebug :app:assembleDebug
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$apk" > "$RUNNER_TEMP/coach-wire-apk-permissions.txt"
+          ! grep -F 'android.permission.INTERNET' "$RUNNER_TEMP/coach-wire-apk-permissions.txt"
+      - name: Fetch exact reviewed backend and pinned local simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          lab="$RUNNER_TEMP/coach-wire-local"
+          mkdir -p "$lab/home" "$lab/source"
+          git -C "$lab/source" init -q
+          git -C "$lab/source" fetch --no-tags --depth=1 https://github.com/lolomie/Gymbuddy.git 7de11748bd0686a556a5d0e221f5b09cbf9619c3
+          git -C "$lab/source" checkout --detach FETCH_HEAD
+          test "$(git -C "$lab/source" rev-parse HEAD)" = 7de11748bd0686a556a5d0e221f5b09cbf9619c3
+          modules="$lab/source/coach-public-prototype"
+          while read -r sha name; do test "$(git hash-object "$modules/$name")" = "$sha"; done <<'HASHES'
+          c2c953c82a9c5bdd75cc884518a0a66bbeab0dd4 worker.mjs
+          a55dd8a6e363aa6dc71b86acd2790adbe6f32e72 handler.mjs
+          ead0a7c284c71f234dcd48b1eaa05df8667df28c anonymous-ledger.mjs
+          f51381e98c7e102e4bc7a5f9eac00fcc4b0114cb ledger.mjs
+          f1077ebefbdcff7774b4f75c1ba7b241e67ff769 turnstile.mjs
+          7b3b94840942eafa65f2a17968377d3b7b9d0282 native.mjs
+          1c49bd1f55dfad8c4f78bd1f72bc3b2a7504fabc catalog.mjs
+          HASHES
+          cp tools/coach-contract/fixture-worker.mjs "$modules/fixture-worker.mjs"
+          cp tools/coach-contract/run-fixture.mjs "$lab/run-fixture.mjs"
+          cd "$lab"
+          printf '%s\n' '{"name":"coach-wire-local","private":true,"type":"module","dependencies":{"miniflare":"5.20261217.1"}}' > package.json
+          env -i HOME="$lab/home" PATH="$PATH" NPM_CONFIG_USERCONFIG=/dev/null npm install --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+          node --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+          import fs from "node:fs";
+          const p=JSON.parse(fs.readFileSync("package-lock.json","utf8")).packages;
+          for(const [name,version,integrity] of [
+            ["miniflare","5.20261217.1","sha512-xNIKST4w1j9IE/NVn+WCTErvaoPL7MhU+SWT/yEg04roRe7DhbwrS7dktBoX7RAMH5Sl4kdO/uX1edZnnQNAQQ=="],
+            ["workerd","1.20261217.1","sha512-J39scuU5NNaULJ3AeKl3zziWCGkP/hnKg3z5qUtukfPp/3rZoQpOyrDkc9y7FAEOPKvkP5t5A2bWP7WimtyNhg=="],
+            ["@cloudflare/workerd-linux-64","1.20261217.1","sha512-6ireDdUoF4mykvpddXSOxGRAnsYAAtEHTNhKgM5fJOinZalq27RsMBib6pkKtEIhhsrECpRr3kO/T/fe/hOEWA=="]
+          ]){const x=p["node_modules/"+name];assert.equal(x.version,version);assert.equal(x.integrity,integrity);}
+          JS
+          test -x "$lab/node_modules/@cloudflare/workerd-linux-64/bin/workerd"
+      - name: Actual Android JVM wire test in loopback-only namespace
+        shell: bash
+        run: |
+          set -euo pipefail
+          lab="$RUNNER_TEMP/coach-wire-local"
+          host_ns="$(readlink /proc/self/ns/net)"
+          node_dir="$(dirname "$(command -v node)")"
+          # Delete only the warm-up test reports, so Gradle cannot treat the skipped test as current.
+          rm -rf app/build/test-results/testDebugUnitTest app/build/reports/tests/testDebugUnitTest
+          sudo unshare --net -- bash -c 'set -euo pipefail; ip link set lo up; exec setpriv --reuid "$1" --regid "$2" --clear-groups env -i HOME="$3" GRADLE_USER_HOME="$3/.gradle" JAVA_HOME="$4" ANDROID_HOME="$5" PATH="$6:$4/bin:/usr/bin:/bin" LANG=C.UTF-8 MINIFLARE_WORKERD_PATH="$7/node_modules/@cloudflare/workerd-linux-64/bin/workerd" /usr/bin/timeout --kill-after=5s 240s node "$7/run-fixture.mjs" "$7/source/coach-public-prototype" "$8" jvm "$9"' _ "$(id -u)" "$(id -g)" "$HOME" "$JAVA_HOME" "$ANDROID_HOME" "$node_dir" "$lab" "$GITHUB_WORKSPACE" "$host_ns"
+          # No artifacts published, no real provider or network outside loopback, no credentials in APK.
