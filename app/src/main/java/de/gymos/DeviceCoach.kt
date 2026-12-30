@@ -41,7 +41,7 @@ private const val DEVICE_AI_SERVICE = "de.gymos.deviceai.LocalAiService"
 private const val GENERATE = 100
 private const val CANCEL = 101
 private const val RESULT = 102
-private const val RECOVERY_REVISION = 2
+private const val RECOVERY_REVISION = 3
 
 /** Same application, dedicated local AI process; API 26/27 use the process table. */
 internal fun isLocalAiProcess(context: Context): Boolean {

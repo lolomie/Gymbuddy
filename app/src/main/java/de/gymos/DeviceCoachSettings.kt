@@ -37,7 +37,16 @@ fun DeviceCoachSettings(onLocalPreferenceChanged: (Boolean) -> Unit) {
         Hint("Lite · ${DeviceCoachTiers.liteBlockReason}")
         Text("Standard · Qwen3-0.6B")
         when {
-            !state.runtimeAvailable -> Hint("In diesem Build nicht enthalten. Der Offline-Coach funktioniert weiterhin.")
+            !state.runtimeAvailable -> {
+                Hint("Standard-KI ist in diesem Update nicht enthalten. Der Offline-Coach funktioniert weiterhin.")
+                if (state.installed) {
+                    Hint("Dein bereits importiertes Modell bleibt gespeichert.")
+                    if (!state.busy) Confirm("Modell entfernen", "Nur das heruntergeladene KI-Modell und seinen Cache löschen? Deine Trainingsdaten bleiben erhalten.") {
+                        onLocalPreferenceChanged(false)
+                        scope.launch { device.removeModel() }
+                    }
+                }
+            }
             !state.supportedDevice -> Hint("Dieses Gerät erfüllt die aktuellen Anforderungen nicht. Der Offline-Coach bleibt verfügbar.")
             else -> {
                 Hint(if (state.installed) "Modell installiert · lokal, wenn Ressourcen ausreichen" else "Optional · einmalig 614 MB · danach offline")

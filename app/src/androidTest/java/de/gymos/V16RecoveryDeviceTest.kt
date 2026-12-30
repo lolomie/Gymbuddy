@@ -31,6 +31,55 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class V16RecoveryDeviceTest {
     @get:Rule val compose = createComposeRule()
+    @Test fun v23EnabledInstalledPreferencePausesWithoutDeletingLocalFiles() {
+        assertFalse(BuildConfig.LOCAL_AI_RUNTIME)
+        val base = InstrumentationRegistry.getInstrumentation().targetContext
+        val id = "qa-device-v23-recovery-" + UUID.randomUUID().toString()
+        val prefs = base.getSharedPreferences(id, Context.MODE_PRIVATE)
+        val directory = File(base.noBackupFilesDir,id)
+        val isolated = object : ContextWrapper(base) {
+            override fun getSharedPreferences(name:String?,mode:Int) = prefs
+            override fun getNoBackupFilesDir():File = directory
+        }
+        val ctor = DeviceCoach::class.java.getDeclaredConstructor(Context::class.java).apply{isAccessible=true}
+        val model = File(File(directory,DeviceCoachArtifact.DIRECTORY),DeviceCoachArtifact.STORE_NAME)
+        val training = File(directory,"synthetic-training-marker.txt")
+        fun assertRetained() {
+            assertTrue(model.isFile);assertEquals(DeviceCoachArtifact.BYTES,model.length())
+            java.io.RandomAccessFile(model,"r").use{ f ->
+                assertEquals(0x47,f.readUnsignedByte())
+                f.seek(DeviceCoachArtifact.BYTES-1);assertEquals(0x25,f.readUnsignedByte())
+            }
+            assertEquals("synthetic local training marker",training.readText())
+            assertEquals(DeviceCoachArtifact.SHA256,prefs.getString("verified",null))
+        }
+        try {
+            assertTrue(model.parentFile!!.mkdirs())
+            // Sparse synthetic fixture: no model weights, no hashing/inference, no download.
+            java.io.RandomAccessFile(model,"rw").use{f->f.setLength(DeviceCoachArtifact.BYTES);f.write(0x47);f.seek(DeviceCoachArtifact.BYTES-1);f.write(0x25)}
+            training.writeText("synthetic local training marker")
+            assertTrue(prefs.edit().putBoolean("enabled",true).putBoolean("generationPending",false)
+                .putInt("recoveryRevision",2).putString("verified",DeviceCoachArtifact.SHA256).commit())
+            val paused=ctor.newInstance(isolated)
+            assertFalse(paused.state.value.runtimeAvailable);assertTrue(paused.state.value.installed)
+            assertFalse(paused.state.value.enabled);assertFalse(paused.state.value.busy)
+            assertEquals(DeviceCoachFailure.SAFETY_UPDATE.message,paused.state.value.message)
+            assertEquals(3,prefs.getInt("recoveryRevision",0));assertFalse(prefs.getBoolean("enabled",true))
+            assertFalse(prefs.getBoolean("generationPending",true));assertEquals(DeviceCoachFailure.SAFETY_UPDATE.name,prefs.getString("lastFailure",null))
+            assertRetained()
+            val second=ctor.newInstance(isolated)
+            assertTrue(second.state.value.installed);assertFalse(second.state.value.enabled);assertFalse(second.state.value.runtimeAvailable)
+            val snapshot=Snapshot();val q=Question("Was ist RIR?");val answer=LocalCoach.ask(Analysis(snapshot),q)
+            assertEquals("Trainingswissen",answer.kind);assertTrue(answer.fitnessSourceIds.isNotEmpty())
+            assertNotNull(answer.deviceCoachPrompt(snapshot,q))
+            assertNull(runBlocking{second.explain(answer,snapshot,q)})
+            assertEquals(answer,LocalCoach.ask(Analysis(snapshot),q));assertFalse(second.state.value.busy)
+            assertRetained()
+        } finally {
+            prefs.edit().clear().commit();base.deleteSharedPreferences(id);directory.deleteRecursively()
+        }
+    }
+
     @Test fun interruptedStartupClearsPendingAndRequiresReselection() {
         assertFalse(BuildConfig.LOCAL_AI_RUNTIME)
         val base = InstrumentationRegistry.getInstrumentation().targetContext
@@ -54,7 +103,7 @@ class V16RecoveryDeviceTest {
             assertEquals("qa-metadata-only", prefs.getString("verified", null))
             assertFalse(directory.exists())
             val savedRevision = prefs.getInt("recoveryRevision", 0)
-            assertTrue(savedRevision > 1)
+            assertEquals(3,savedRevision)
             val second = fresh()
             assertFalse(second.state.value.enabled); assertFalse(second.state.value.busy)
             assertEquals(DeviceCoachFailure.INTERRUPTED.name, prefs.getString("lastFailure", null))

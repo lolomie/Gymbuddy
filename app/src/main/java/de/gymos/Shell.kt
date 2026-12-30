@@ -504,6 +504,11 @@ fun GymScreen(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit) {
     }
     val stats = remember(data, today) { Analysis(data, today, clock.zone) }
     val crewRequested by vm.showCrew.collectAsState()
+    val crewEntryPending by vm.crewEntry.pending.collectAsState()
+    CrewEntryConfirmation(crewEntryPending) { accept ->
+        if (accept) settings = false
+        vm.crewEntry.confirm(accept)
+    }
     val crewSelected = crewRequested && BuildConfig.CREW_URL.isNotBlank()
     val activeTab = if (crewSelected) GymTab.CREW else GymTab.fromLegacy(page)
     val availableTabs = GymTab.available(BuildConfig.CREW_URL.isNotBlank())
@@ -514,7 +519,7 @@ fun GymScreen(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit) {
     } else true
     fun leaveCrew(): Boolean {
         if (crewSelected && !vm.crew.closeView()) return false
-        vm.showCrew.value = false
+        vm.crewEntry.leave()
         return true
     }
     var goals by rememberSaveable { mutableStateOf(false) }
@@ -532,7 +537,7 @@ fun GymScreen(data: Snapshot, vm: GymViewModel, exportBackup: () -> Unit) {
         if (tab == GymTab.CREW) {
             if (!crewSelected) {
                 detail = null; history = false
-                vm.showCrew.value = true
+                vm.crewEntry.openFromTab()
             }
         } else if (leaveCrew()) {
             detail = null; history = false

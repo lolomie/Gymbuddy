@@ -96,7 +96,8 @@ internal fun CoachChoice.canSupplement(
 @HiltViewModel
 class GymViewModel @Inject constructor(val store: Store) : ViewModel() {
     internal val crew by lazy { CrewClient(viewModelScope, vault = AndroidCrewSessionVault(store.context)) }
-    internal val showCrew = MutableStateFlow(false)
+    internal val crewEntry = CrewEntryGate(BuildConfig.CREW_URL.isNotEmpty())
+    internal val showCrew = crewEntry.selected
     val incoming = MutableStateFlow<String?>(null)
     val destination = MutableStateFlow("")
     val message = MutableStateFlow<String?>(null)
@@ -457,10 +458,9 @@ class MainActivity : ComponentActivity() {
 
     private fun route(intent: android.content.Intent) {
         val action = intent.action.orEmpty()
-        if (action == "gymos.crew" && BuildConfig.CREW_URL.isNotEmpty()) {
-            vm.showCrew.value = true
-            return
-        }
+        // MainActivity is exported. A bare external action is not proof of a widget tap.
+        // Consume it without constructing the authenticated CREW client until in-app consent.
+        if (vm.crewEntry.requestFromIntent(action)) return
         if (action == android.content.Intent.ACTION_SEND) {
             val uri =
                 androidx.core.content.IntentCompat.getParcelableExtra(
