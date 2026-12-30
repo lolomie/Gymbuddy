@@ -93,7 +93,7 @@ fun Plans(stats: Analysis, vm: GymViewModel) {
     Label("Organisieren")
     Route("Trainingspläne", "Bearbeiten und Vorlagen") { manage = true }
     Route("Übungsbibliothek") { catalogOpen = true }
-    Route("Trainingsplan erstellen", "Geführter lokaler Planvorschlag") { generatorOpen = true }
+    Route(gymSharedText(R.string.pg_title), gymSharedText(R.string.pg_entry)) { generatorOpen = true }
     Route("KI-Plan importieren", "Datei, Text oder Teilen") { vm.incoming.value = "" }
     if (manage)
         Sheet("Trainingspläne", { manage = false }) {

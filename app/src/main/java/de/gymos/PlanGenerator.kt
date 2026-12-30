@@ -16,12 +16,13 @@ internal data class PlanPreferences(
     val gear: Set<GeneratedGear>,
     val pullupBar: Boolean = false,
 )
+internal enum class GeneratedPlanError { DAYS, MINUTES, GEAR, REST, MISSING_ROLE, TIME, INVALID }
 internal sealed interface GeneratedPlan {
     data class Ready(val file: PlanFile, val draft: PlanDraft, val estimatedMinutes: List<Int>, val note: String) : GeneratedPlan
-    data class Unavailable(val reason: String) : GeneratedPlan
+    data class Unavailable(val reason: String, val code: GeneratedPlanError, val missingRole: PlanRole? = null) : GeneratedPlan
 }
 
-private enum class PlanRole(val label: String, val ids: List<String>) {
+internal enum class PlanRole(val label: String, val ids: List<String>) {
     KNEE("Kniebeuge/Beinpresse", listOf("base-5-3", "base-5-2", "base-5-8", "base-5-0", "base-5-6")),
     HIP("Hüfte/Beinbeuger", listOf("base-7-2", "base-7-1", "base-7-0", "base-6-4", "base-6-3", "base-6-0", "base-6-1", "base-6-7", "base-7-6")),
     PUSH("Drücken", listOf("base-0-6", "base-0-3", "base-0-0", "base-0-9")),
@@ -33,13 +34,13 @@ private enum class PlanRole(val label: String, val ids: List<String>) {
 
 /** A local, conservative template selector. No network, free text or user history. */
 internal fun generatePlan(prefs: PlanPreferences, available: List<Exercise> = catalog): GeneratedPlan {
-    fun unavailable(reason: String) = GeneratedPlan.Unavailable(reason)
+    fun unavailable(code: GeneratedPlanError, reason: String, role: PlanRole? = null) = GeneratedPlan.Unavailable(reason,code,role)
     val weekdays = prefs.weekdays.sorted()
-    if (weekdays.size !in 1..4 || weekdays.any { it !in 1..7 }) return unavailable("Bitte ein bis vier gültige Trainingstage auswählen.")
-    if (prefs.minutes !in 15..120) return unavailable("Bitte 15 bis 120 Minuten je Einheit auswählen.")
-    if (prefs.gear.isEmpty()) return unavailable("Bitte verfügbare Ausrüstung auswählen.")
+    if (weekdays.size !in 1..4 || weekdays.any { it !in 1..7 }) return unavailable(GeneratedPlanError.DAYS,"Bitte ein bis vier gültige Trainingstage auswählen.")
+    if (prefs.minutes !in 15..120) return unavailable(GeneratedPlanError.MINUTES,"Bitte 15 bis 120 Minuten je Einheit auswählen.")
+    if (prefs.gear.isEmpty()) return unavailable(GeneratedPlanError.GEAR,"Bitte verfügbare Ausrüstung auswählen.")
     if (weekdays.size in 2..3 && (weekdays.zipWithNext().any { (a,b) -> b-a < 2 } || weekdays.first()+7-weekdays.last() < 2))
-        return unavailable("Für Ganzkörpertraining sollte zwischen zwei Einheiten mindestens ein freier Tag liegen. Wähle andere Tage.")
+        return unavailable(GeneratedPlanError.REST,"Für Ganzkörpertraining sollte zwischen zwei Einheiten mindestens ein freier Tag liegen. Wähle andere Tage.")
     val gear = prefs.gear.map { it.wire }.toSet()
     val public = catalog.associateBy { it.id }
     val actual = available.groupBy { it.id }
@@ -66,11 +67,11 @@ internal fun generatePlan(prefs: PlanPreferences, available: List<Exercise> = ca
         val upper = split && index % 2 == 0
         val essential = when { !split -> listOf(PlanRole.KNEE, PlanRole.HIP, PlanRole.PUSH, PlanRole.PULL); upper -> listOf(PlanRole.PUSH, PlanRole.PULL); else -> listOf(PlanRole.KNEE, PlanRole.HIP) }
         val optional = when { !split -> listOf(PlanRole.SHOULDER, PlanRole.CORE, PlanRole.CALF); upper -> listOf(PlanRole.SHOULDER); else -> listOf(PlanRole.CALF, PlanRole.CORE) }
-        val selected = essential.map { role -> role to (exercise(role) ?: return unavailable("Für ${role.label} fehlt eine passende Übung mit der ausgewählten Ausrüstung. Bitte Ausrüstung oder Auswahl prüfen.")) }
+        val selected = essential.map { role -> role to (exercise(role) ?: return unavailable(GeneratedPlanError.MISSING_ROLE,"Für ${role.label} fehlt eine passende Übung mit der ausgewählten Ausrüstung. Bitte Ausrüstung oder Auswahl prüfen.",role)) }
         var moves = selected.map { (role, ex) -> move(ex,role,preferredSets) }
         if (duration(moves)>prefs.minutes) moves=selected.map { (role,ex)->move(ex,role,2) }
         if (duration(moves)>prefs.minutes && prefs.experience==GeneratedExperience.BEGINNER) moves=selected.map { (role,ex)->move(ex,role,1) }
-        if (duration(moves)>prefs.minutes) return unavailable("Die Zeit reicht für die grundlegenden Übungen mit Erholungspausen nicht aus. Bitte etwas mehr Zeit einplanen.")
+        if (duration(moves)>prefs.minutes) return unavailable(GeneratedPlanError.TIME,"Die Zeit reicht für die grundlegenden Übungen mit Erholungspausen nicht aus. Bitte etwas mehr Zeit einplanen.")
         for (role in optional) {
             val ex = exercise(role) ?: continue
             if (moves.any { it.id==ex.id }) continue
@@ -87,5 +88,5 @@ internal fun generatePlan(prefs: PlanPreferences, available: List<Exercise> = ca
         val draft=checked.draftWith(mapping)
         check(draft.plan.enabled==false)
         GeneratedPlan.Ready(checked,draft,checked.days.map { duration(it.exercises) },"Lokal erstellt. Zeit ist geschätzt, inklusive Aufwärmen. Übungen, Tempo und Last selbst anpassen; bei Beschwerden nicht weitertrainieren.")
-    } catch (_: Exception) { unavailable("Plan konnte nicht sicher geprüft werden. Bitte Auswahl ändern.") }
+    } catch (_: Exception) { unavailable(GeneratedPlanError.INVALID,"Plan konnte nicht sicher geprüft werden. Bitte Auswahl ändern.") }
 }

@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pg_title">Trainingsplan erstellen</string>
+    <string name="pg_entry">Geführter lokaler Planvorschlag</string>
+    <string name="pg_preview">Vorschau · lokal erstellt</string>
+    <string name="pg_inactive">Neuer Plan · zunächst inaktiv. Deine bisherigen Pläne bleiben unverändert.</string>
+    <string name="pg_day">%1$s · %2$s</string>
+    <string name="pg_move">%1$s · %2$d × %3$d–%4$d</string>
+    <string name="pg_note">Lokal erstellt. Zeit ist geschätzt, inklusive Aufwärmen. Übungen, Tempo und Last selbst anpassen; bei Beschwerden nicht weitertrainieren.</string>
+    <string name="pg_data_names">Plan- und Übungsnamen sind gespeicherte Daten. Der Planeditor ist in dieser Vorschau nicht übersetzt.</string>
+    <string name="pg_edit_accept">Plan bearbeiten und übernehmen</string>
+    <string name="pg_change">Auswahl ändern</string>
+    <string name="pg_step">Schritt %1$d von 3</string>
+    <string name="pg_goal">Was ist dein Ziel?</string>
+    <string name="pg_muscle">Muskelaufbau</string>
+    <string name="pg_strength">Kraft</string>
+    <string name="pg_general">Allgemeine Fitness</string>
+    <string name="pg_experience">Deine Erfahrung</string>
+    <string name="pg_beginner">Einstieg</string>
+    <string name="pg_intermediate">Erfahren</string>
+    <string name="pg_advanced">Fortgeschritten</string>
+    <string name="pg_next">Weiter</string>
+    <string name="pg_when">Wann und wie lange?</string>
+    <string name="pg_days_hint">Wähle ein bis vier Trainingstage. Bei Ganzkörpertraining einen Erholungstag zwischen den Einheiten lassen.</string>
+    <string name="pg_time">Zeit je Training</string>
+    <string name="pg_minutes_short">%1$d Min.</string>
+    <string name="pg_gear">Welche Geräte hast du?</string>
+    <string name="pg_gear_hint">Wähle nur Ausrüstung, die du tatsächlich verwenden kannst.</string>
+    <string name="pg_barbell">Langhantel</string>
+    <string name="pg_dumbbell">Kurzhanteln</string>
+    <string name="pg_machine">Maschine</string>
+    <string name="pg_cable">Kabelzug</string>
+    <string name="pg_bodyweight">Körpergewicht</string>
+    <string name="pg_assisted">Unterstützt</string>
+    <string name="pg_pullup">Klimmzugstange verfügbar</string>
+    <string name="pg_generate">Planvorschlag erstellen</string>
+    <string name="pg_local">Kein KI-Modell und kein Internet nötig. Der Plan wird aus geprüften Übungen erstellt.</string>
+    <string name="pg_error_days">Bitte ein bis vier gültige Trainingstage auswählen.</string>
+    <string name="pg_error_minutes">Bitte 15 bis 120 Minuten je Einheit auswählen.</string>
+    <string name="pg_error_gear">Bitte verfügbare Ausrüstung auswählen.</string>
+    <string name="pg_error_rest">Für Ganzkörpertraining sollte zwischen zwei Einheiten mindestens ein freier Tag liegen. Wähle andere Tage.</string>
+    <string name="pg_error_role">Für %1$s fehlt eine passende Übung mit der ausgewählten Ausrüstung. Bitte Ausrüstung oder Auswahl prüfen.</string>
+    <string name="pg_error_time">Die Zeit reicht für die grundlegenden Übungen mit Erholungspausen nicht aus. Bitte etwas mehr Zeit einplanen.</string>
+    <string name="pg_error_invalid">Plan konnte nicht sicher geprüft werden. Bitte Auswahl ändern.</string>
+    <string name="pg_role_knee">Kniebeuge/Beinpresse</string>
+    <string name="pg_role_hip">Hüfte/Beinbeuger</string>
+    <string name="pg_role_push">Drücken</string>
+    <string name="pg_role_pull">Ziehen</string>
+    <string name="pg_role_shoulder">Schultern</string>
+    <string name="pg_role_core">Rumpf</string>
+    <string name="pg_role_calf">Waden</string>
+    <plurals name="pg_exercise_time">
+        <item quantity="one">%1$d Übung · geschätzt %2$d Minuten</item>
+        <item quantity="other">%1$d Übungen · geschätzt %2$d Minuten</item>
+    </plurals>
+</resources>

@@ -356,6 +356,15 @@ internal fun WrappedChoices(items: List<String>, current: String, change: (Strin
     }
 }
 
+/** Typed choices preserve the model ID when labels change with the pilot locale. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun <T> WrappedValueChoices(items: List<T>, current: T, label: (T) -> String, change: (T) -> Unit) {
+    FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(grid), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        items.forEach { value -> SingleChoice(label(value), value == current) { change(value) } }
+    }
+}
+
 @Composable
 fun Sheet(title: String, close: () -> Unit, body: @Composable ColumnScope.() -> Unit) {
     Dialog(close, DialogProperties(usePlatformDefaultWidth = false)) {

@@ -44,6 +44,16 @@ class PlanGeneratorTest {
         assertTrue(generatePlan(prefs(),emptyList()) is GeneratedPlan.Unavailable)
     }
 
+    @Test fun unavailableHasStableReasonCode() {
+        assertEquals(GeneratedPlanError.DAYS,(generatePlan(prefs(emptySet())) as GeneratedPlan.Unavailable).code)
+        assertEquals(GeneratedPlanError.MINUTES,(generatePlan(prefs(minutes=10)) as GeneratedPlan.Unavailable).code)
+        assertEquals(GeneratedPlanError.GEAR,(generatePlan(prefs(gear=emptySet())) as GeneratedPlan.Unavailable).code)
+        assertEquals(GeneratedPlanError.REST,(generatePlan(prefs(setOf(1,2))) as GeneratedPlan.Unavailable).code)
+        val missing = generatePlan(prefs(),emptyList()) as GeneratedPlan.Unavailable
+        assertEquals(GeneratedPlanError.MISSING_ROLE,missing.code); assertEquals(PlanRole.KNEE,missing.missingRole)
+        assertEquals(GeneratedPlanError.TIME,(generatePlan(prefs(minutes=15,exp=GeneratedExperience.INTERMEDIATE)) as GeneratedPlan.Unavailable).code)
+    }
+
     @Test fun rejectsChangedOrAmbiguousCatalogAndDoesNotMutateSource() {
         val onlyMachine=prefs(gear=setOf(GeneratedGear.MACHINE))
         val source=catalog.toList()

@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pg_title">Create a training plan</string>
+    <string name="pg_entry">Guided local plan suggestion</string>
+    <string name="pg_preview">Preview · created locally</string>
+    <string name="pg_inactive">New plan · inactive until you activate it. Existing plans remain unchanged.</string>
+    <string name="pg_day">%1$s · %2$s</string>
+    <string name="pg_move">%1$s · %2$d × %3$d–%4$d</string>
+    <string name="pg_note">Created locally. Time is estimated, including warm-up. Adjust exercises, pace and load yourself; do not continue training if you have symptoms.</string>
+    <string name="pg_data_names">Plan and exercise names are saved data. The plan editor is not translated in this pilot.</string>
+    <string name="pg_edit_accept">Edit and accept plan</string>
+    <string name="pg_change">Change selection</string>
+    <string name="pg_step">Step %1$d of 3</string>
+    <string name="pg_goal">What is your goal?</string>
+    <string name="pg_muscle">Build muscle</string>
+    <string name="pg_strength">Strength</string>
+    <string name="pg_general">General fitness</string>
+    <string name="pg_experience">Your experience</string>
+    <string name="pg_beginner">Beginner</string>
+    <string name="pg_intermediate">Intermediate</string>
+    <string name="pg_advanced">Advanced</string>
+    <string name="pg_next">Next</string>
+    <string name="pg_when">When and how long?</string>
+    <string name="pg_days_hint">Choose one to four training days. For full-body training, leave a recovery day between sessions.</string>
+    <string name="pg_time">Time per session</string>
+    <string name="pg_minutes_short">%1$d min</string>
+    <string name="pg_gear">What equipment do you have?</string>
+    <string name="pg_gear_hint">Choose only equipment you can actually use.</string>
+    <string name="pg_barbell">Barbell</string>
+    <string name="pg_dumbbell">Dumbbells</string>
+    <string name="pg_machine">Machine</string>
+    <string name="pg_cable">Cable machine</string>
+    <string name="pg_bodyweight">Bodyweight</string>
+    <string name="pg_assisted">Assisted</string>
+    <string name="pg_pullup">Pull-up bar available</string>
+    <string name="pg_generate">Create plan suggestion</string>
+    <string name="pg_local">No AI model or internet needed. The plan uses checked exercises.</string>
+    <string name="pg_error_days">Select one to four valid training days.</string>
+    <string name="pg_error_minutes">Select 15 to 120 minutes per session.</string>
+    <string name="pg_error_gear">Select available equipment.</string>
+    <string name="pg_error_rest">For full-body training, leave at least one free day between sessions. Choose other days.</string>
+    <string name="pg_error_role">No suitable exercise for %1$s with the selected equipment. Check equipment or selection.</string>
+    <string name="pg_error_time">Not enough time for the basic exercises with rest periods. Allow a little more time.</string>
+    <string name="pg_error_invalid">The plan could not be safely checked. Change your selection.</string>
+    <string name="pg_role_knee">Squat/leg press</string>
+    <string name="pg_role_hip">Hip/hamstrings</string>
+    <string name="pg_role_push">Push</string>
+    <string name="pg_role_pull">Pull</string>
+    <string name="pg_role_shoulder">Shoulders</string>
+    <string name="pg_role_core">Core</string>
+    <string name="pg_role_calf">Calves</string>
+    <plurals name="pg_exercise_time">
+        <item quantity="one">%1$d exercise · estimated %2$d minutes</item>
+        <item quantity="other">%1$d exercises · estimated %2$d minutes</item>
+    </plurals>
+</resources>
