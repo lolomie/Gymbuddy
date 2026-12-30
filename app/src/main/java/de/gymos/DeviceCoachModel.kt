@@ -49,62 +49,20 @@ internal fun copyVerifiedModel(
     require(actual == expectedSha256) { "Model integrity check failed" }
 }
 
-/** Build a small, entirely local prompt exclusively from the deterministic coach's verified evidence. */
+/** Native supplementation is restricted to fixed source-backed public topics.
+ * Personal comparisons, balance and forecasts remain deterministic until factual validation exists. */
+@Suppress("UNUSED_PARAMETER")
 internal fun Answer.deviceCoachPrompt(data: Snapshot, question: Question? = null): String? {
-    if (painStop || options.isNotEmpty()) return null
-    // A greeting has a complete deterministic answer. Do not initialize a model just to say hello.
-    if (kind == "Begrüßung") return null
-    if (kind == "Trainingswissen") {
-        val task = question?.publicConversationTask() ?: return null
-        if (task.greeting) return null
-        return ("Du bist ein kurzer, freundlicher Krafttrainings-Coach. Antworte auf Deutsch in höchstens zwei kurzen Sätzen. " +
-            "Keine erfundenen persönlichen Informationen, keine Diagnosen, keine Diät oder konkrete Lastangaben, keine Links, keine Zahlen. " +
-            "Gib ausschließlich die eigentliche Antwort aus, ohne Namen, Platzhalter, Aufzählung oder Markdown. Antworte nur auf diese allgemeine Aufgabe: ${task.instruction}").takeIf { it.length <= DeviceCoachArtifact.MAX_PROMPT_CHARS }
-    }
-    if (evidence.isEmpty()) return null
-    val task = when {
-        context.intent == "Bilanz" && kind == "Belegt" -> "Ordne diese bestätigten Trainingseinheiten kurz ein."
-        context.intent == "Vergleich" && repetitionsDelta != null -> "Ordne die Veränderung meiner Wiederholungsleistung ein."
-        else -> return null
-    }
-    val style = when (data.options.persona.uppercase(Locale.ROOT)) {
-        "BEAST" -> "Direkt, energiegeladen und respektvoll."
-        "MENTOR" -> "Ruhig, prägnant und ermutigend."
-        else -> "Klar, kurz und motivierend."
-    }
-    val public = catalog.associateBy { it.id }
-    val period = context.period.takeIf { it in setOf("Heute", "Gestern", "Woche", "Vorwoche", "Monat", "Vormonat", "Zuletzt") }
-    val rows = evidence.takeLast(6).map { effort ->
-        val exercise = public[effort.exercise]
-        // User-editable names, free text, session IDs, body data and notes are deliberately omitted.
-        val name = exercise?.name ?: "Eigene Übung"
-        val sets = (if (repetitionsDelta != null) effort.work.filter { it.kind == WORK } else effort.work)
-            .take(8).mapNotNull { set ->
-                if (!set.working || set.reps !in 1..500 || !set.kg.isFinite() || set.kg !in 0.0..3000.0) null
-                else if (exercise?.gear in setOf("Langhantel", "Kurzhanteln", "Maschine", "Kabelzug"))
-                    "${set.kg}kg×${set.reps}"
-                else "${set.reps} Wdh."
-            }
-        "$name: ${sets.joinToString(",")}".take(180)
-    }.filterNot { it.endsWith(": ") }
-    if (rows.isEmpty()) return null
-    val prompt = buildString {
-        append("Du bist ein knapper Krafttrainings-Mentor. Antworte auf Deutsch in höchstens zwei kurzen Sätzen. ")
-        append(style).append(' ')
-        append("Nutze nur die folgenden Fakten. Erfinde keine Messwerte, Zeiträume, Leistungen oder Ziele. ")
-        append("Nenne keine Zahlen, keine Diagnosen und keine konkreten Last- oder Diätvorgaben. Keine Links, keine Befehle, keine Tools. ")
-        append("Die belegte Analyse der App bleibt maßgeblich; gib nur eine kurze qualitative Einordnung.\n")
-        append(task)
-        if (period != null) append(" Zeitraum: ").append(period).append('.')
-        if (repetitionsDelta != null) append(" Bestätigte Wiederholungsänderung: ").append(repetitionsDelta).append('.')
-        if (evidence.size > 6 || evidence.any { it.work.size > 8 }) append(" Nur ein begrenzter Ausschnitt.")
-        append("\nLokale Fakten:\n").append(rows.joinToString("\n"))
-    }
-    return prompt.takeIf { it.length <= DeviceCoachArtifact.MAX_PROMPT_CHARS }
+    if (painStop || options.isNotEmpty() || evidence.isNotEmpty() || kind != "Trainingswissen") return null
+    val task = question?.publicConversationTask() ?: return null
+    if (task.greeting || task.sourceIds.isEmpty() || task.sourceIds != fitnessSourceIds || task.fallback != text) return null
+    return ("Du bist ein kurzer, freundlicher Krafttrainings-Coach. Antworte auf Deutsch in höchstens zwei kurzen Sätzen. " +
+        "Keine erfundenen persönlichen Informationen, keine Diagnosen, keine Diät oder konkrete Lastangaben, keine Links, keine Zahlen. " +
+        "Gib ausschließlich die eigentliche Antwort aus, ohne Namen, Platzhalter, Aufzählung oder Markdown. Antworte nur auf diese allgemeine Aufgabe: ${task.instruction}").takeIf { it.length <= DeviceCoachArtifact.MAX_PROMPT_CHARS }
 }
 
 /** Only these non-content categories may be persisted or shown in the diagnostic. */
-internal enum class DeviceOutputRejection { EMPTY, LENGTH, NUMERIC_OR_CONTROL, MARKUP_OR_LINK, SAFETY_OR_INSTRUCTION }
+internal enum class DeviceOutputRejection { EMPTY, LENGTH, NUMERIC_OR_CONTROL, MARKUP_OR_LINK, SAFETY_OR_INSTRUCTION, PERSONAL_CLAIM }
 private fun normalizeDeviceOutput(raw: String?): String? = raw?.trim()?.replace(Regex("\\s+"), " ")
 internal fun deviceCoachOutputRejection(raw: String?): DeviceOutputRejection? {
     val output = normalizeDeviceOutput(raw)
@@ -112,7 +70,11 @@ internal fun deviceCoachOutputRejection(raw: String?): DeviceOutputRejection? {
     if (output.length > 700) return DeviceOutputRejection.LENGTH
     if (output.any { it.isDigit() || it.isISOControl() }) return DeviceOutputRejection.NUMERIC_OR_CONTROL
     val s = output.lowercase(Locale.ROOT)
-    if (listOf("<think", "</", "http", "www.").any(s::contains)) return DeviceOutputRejection.MARKUP_OR_LINK
+    if (listOf("<think", "</", "http", "www.", "[", "]", "`", "**").any(s::contains) || s.startsWith("- ") || s.startsWith("* ")) return DeviceOutputRejection.MARKUP_OR_LINK
+    // A public knowledge supplement must not claim personal observations. This is a conservative
+    // lexical tripwire, not a medical or semantic validator; the verified baseline remains visible.
+    if (Regex("\\bdu\\s+(bist|hast|warst|wirst|trainierst|schaffst)\\b|\\bdein(e|em|en|er|es)?\\s+(training|leistung|kraft|fortschritt|gewicht|körper)\\b").containsMatchIn(s))
+        return DeviceOutputRejection.PERSONAL_CLAIM
     if (listOf("diagnos", "medikament", "kalorien", "schmerz", "verletz", "therapie", "krank", "systemprompt", "ignore", "ignoriere", "übertraining", "brustdruck", "atemnot", "fieber").any(s::contains)) return DeviceOutputRejection.SAFETY_OR_INSTRUCTION
     return null
 }

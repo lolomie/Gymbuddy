@@ -39,6 +39,7 @@ public final class LocalAiService extends Service {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private static final class Request extends AtomicBoolean {
         final String id;
+        final AtomicBoolean teardownWatchdog = new AtomicBoolean();
         final long started = android.os.SystemClock.elapsedRealtime();
         volatile long verifyDone = -1, initDone = -1, generateStart = -1, firstText = -1;
         volatile String phase = "START", detail = "NONE";
@@ -53,6 +54,7 @@ public final class LocalAiService extends Service {
             return "GE30S";
         }
     }
+    private static final ProcessRequestGate<Request> PROCESS_GATE = new ProcessRequestGate<>();
     private final AtomicReference<Request> active = new AtomicReference<>();
     private final Messenger inbound = new Messenger(new Handler(Looper.getMainLooper(), this::handle));
 
@@ -79,6 +81,9 @@ public final class LocalAiService extends Service {
         if (prompt.isEmpty() || prompt.length() > MAX_PROMPT || id.length() != 36) { reply(target, null, "rejected"); return true; }
         Request cancelled = new Request(id);
         if (!active.compareAndSet(null, cancelled)) { reply(target, null, "busy"); return true; }
+        if (!PROCESS_GATE.acquire(cancelled)) {
+            active.compareAndSet(cancelled, null); reply(target, null, "busy"); return true;
+        }
         try {
             worker.execute(() -> {
                 String result = null;
@@ -89,34 +94,39 @@ public final class LocalAiService extends Service {
                 } catch (ResourceUnavailable ex) { status = ex.code; }
                 catch (InferenceTimedOut ignored) { status = "timeout"; }
                 catch (Exception | LinkageError | OutOfMemoryError ignored) { status = "runtime"; }
-                finally { active.compareAndSet(cancelled, null); }
+                finally { active.compareAndSet(cancelled, null); PROCESS_GATE.release(cancelled); }
                 reply(target, cancelled.get() ? null : result, cancelled.get() ? "interrupted" : status, cancelled);
             });
         } catch (java.util.concurrent.RejectedExecutionException ignored) {
-            active.compareAndSet(cancelled, null);
+            active.compareAndSet(cancelled, null); PROCESS_GATE.release(cancelled);
             reply(target, null, "busy");
         }
         return true;
     }
 
-    private void cancel() {
-        AtomicBoolean current = active.get();
-        if (current != null) current.set(true);
+    private void discardOwned(Request request) {
+        // Poison before trying the dedicated-process kill; never admit another engine if it returns.
+        if (PROCESS_GATE.poisonAndClaimKill(request) && isDedicatedProcess())
+            android.os.Process.killProcess(android.os.Process.myPid());
+    }
+
+    private void cancelOwnedWithDeadline() {
+        Request request = active.get();
+        if (request == null) return;
+        request.set(true);
+        if (request.teardownWatchdog.compareAndSet(false, true)) {
+            // An uninterruptible native initialization cannot block the app indefinitely.
+            new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                if (active.get() == request && request.get()) discardOwned(request);
+            }, 5000L);
+        }
     }
 
     @Override public boolean onUnbind(Intent intent) {
-        AtomicBoolean request = active.get();
-        if (request != null) {
-            request.set(true);
-            // An uninterruptible native initialization cannot block the app indefinitely.
-            new Handler(Looper.getMainLooper()).postDelayed(() -> {
-                if (active.get() == request && request.get() && isDedicatedProcess())
-                    android.os.Process.killProcess(android.os.Process.myPid());
-            }, 5000L);
-        }
+        cancelOwnedWithDeadline();
         return false;
     }
-    @Override public void onDestroy() { cancel(); worker.shutdown(); super.onDestroy(); }
+    @Override public void onDestroy() { cancelOwnedWithDeadline(); worker.shutdown(); super.onDestroy(); }
 
     private static void reply(Messenger target, String result, String status) { reply(target,result,status,null); }
     private static void reply(Messenger target, String result, String status, Request request) {
@@ -178,23 +188,21 @@ public final class LocalAiService extends Service {
         ResourceUnavailable(String code) { this.code = code; }
     }
     private static final class InferenceTimedOut extends Exception {}
-    private String resourceBlock() {
+    private String resourceBlock(boolean preflight) {
         try {
             android.app.ActivityManager am = getSystemService(android.app.ActivityManager.class);
             if (am == null) return "resource_unknown";
-            if (am.isLowRamDevice()) return "low_ram_device";
             android.app.ActivityManager.MemoryInfo info = new android.app.ActivityManager.MemoryInfo();
             am.getMemoryInfo(info);
-            if (info.lowMemory) return "low_memory";
-            if (info.availMem < 3L * 1024 * 1024 * 1024) return "available_ram";
-            if (android.os.Build.VERSION.SDK_INT >= 29) {
+            boolean thermalApi = android.os.Build.VERSION.SDK_INT >= 29;
+            Integer thermal = null;
+            if (thermalApi) {
                 android.os.PowerManager pm = getSystemService(android.os.PowerManager.class);
                 if (pm == null) return "resource_unknown";
-                int thermal = pm.getCurrentThermalStatus();
-                if (thermal < 0 || thermal > 6) return "resource_unknown";
-                if (thermal >= android.os.PowerManager.THERMAL_STATUS_SEVERE) return "thermal_severe";
+                thermal = pm.getCurrentThermalStatus();
             }
-            return null;
+            return MemoryPressurePolicy.block(preflight, am.isLowRamDevice(), info.totalMem,
+                    info.availMem, info.threshold, info.lowMemory, thermalApi, thermal);
         } catch (RuntimeException ignored) { return "resource_unknown"; }
     }
     private void phase(String value) {
@@ -209,7 +217,7 @@ public final class LocalAiService extends Service {
     private String infer(String prompt, Request cancelled) throws Exception {
         if (!isDedicatedProcess()) throw new IllegalStateException();
         if (cancelled.get()) return null;
-        ResourceCheckGate gate = new ResourceCheckGate(android.os.SystemClock::elapsedRealtime, this::resourceBlock);
+        ResourceCheckGate gate = new ResourceCheckGate(android.os.SystemClock::elapsedRealtime, () -> resourceBlock(true));
         String block = gate.check(true);
         if (block != null) throw new ResourceUnavailable(block);
         cancelled.phase = "VERIFY"; phase("verify");
@@ -227,24 +235,34 @@ public final class LocalAiService extends Service {
         if (block != null) throw new ResourceUnavailable(block);
         if (cancelled.get()) return null;
         cancelled.phase = "INITIALIZE"; phase("initialize");
-        Engine.Companion.setNativeMinLogSeverity(LogSeverity.INFINITY);
-        Engine engine = new Engine(new EngineConfig(model.getAbsolutePath(), new Backend.CPU(2),
-                null, null, 1536, null, cache.getAbsolutePath()));
-        boolean initialized = false, callbackPending = false;
+        Engine engine = null;
+        boolean initialized = false, callbackPending = false, creatingConversation = false;
         boolean timedOut = false;
         Conversation conversation = null;
         try {
+            Engine.Companion.setNativeMinLogSeverity(LogSeverity.INFINITY);
+            engine = new Engine(new EngineConfig(model.getAbsolutePath(), new Backend.CPU(2),
+                    null, null, 1536, null, cache.getAbsolutePath()));
             engine.initialize();
             initialized = true;
             cancelled.initDone = android.os.SystemClock.elapsedRealtime();
             if (cancelled.get()) return null;
+            ResourceCheckGate activePressure = new ResourceCheckGate(android.os.SystemClock::elapsedRealtime,
+                    () -> resourceBlock(false));
+            block = activePressure.check(true);
+            if (block != null) throw new ResourceUnavailable(block);
             ConversationConfig config = new ConversationConfig(null, Collections.emptyList(),
                     Collections.emptyList(), new SamplerConfig(20, 0.9, 0.25, 0), false,
                     null, Collections.emptyMap(), null);
             cancelled.phase = "CONVERSATION"; phase("conversation");
+            creatingConversation = true;
             conversation = engine.createConversation(config);
+            creatingConversation = false;
             SafeTextAccumulator output = new SafeTextAccumulator(MAX_OUTPUT);
             CountDownLatch done = new CountDownLatch(1);
+            block = activePressure.check(true);
+            if (block != null) throw new ResourceUnavailable(block);
+            if (cancelled.get()) return null;
             callbackPending = true;
             // Qwen3's documented non-thinking soft switch. Bound total engine
             // context, streamed characters and elapsed time because v0.13.1 has no
@@ -274,15 +292,18 @@ public final class LocalAiService extends Service {
                 @Override public void onError(Throwable error) { output.error(); done.countDown(); }
             }, Collections.emptyMap());
             long deadline = android.os.SystemClock.elapsedRealtime() + 30_000L;
+            String pressure = null;
             while (!done.await(100, TimeUnit.MILLISECONDS)) {
-                if (cancelled.get() || output.stop() != SafeTextAccumulator.Stop.NONE || android.os.SystemClock.elapsedRealtime() >= deadline) {
-                    timedOut = !cancelled.get() && output.stop() == SafeTextAccumulator.Stop.NONE && android.os.SystemClock.elapsedRealtime() >= deadline;
+                boolean stopping = cancelled.get() || output.stop() != SafeTextAccumulator.Stop.NONE || android.os.SystemClock.elapsedRealtime() >= deadline;
+                if (!stopping) pressure = activePressure.check(false);
+                if (stopping || pressure != null) {
+                    timedOut = pressure == null && !cancelled.get() && output.stop() == SafeTextAccumulator.Stop.NONE && android.os.SystemClock.elapsedRealtime() >= deadline;
                     conversation.cancelProcess();
                     if (!done.await(3, TimeUnit.SECONDS)) {
                         // Never close native objects while a generation callback is still live.
                         // This explicit private child process can be discarded safely on a stall.
-                        android.os.Process.killProcess(android.os.Process.myPid());
-                        return null;
+                        discardOwned(cancelled);
+                        throw new IllegalStateException("native cancellation unacknowledged");
                     }
                     break;
                 }
@@ -293,20 +314,30 @@ public final class LocalAiService extends Service {
             cancelled.detail = output.stop().name();
             if (cancelled.get()) return null;
             if (timedOut) { cancelled.detail = "TIMEOUT"; throw new InferenceTimedOut(); }
+            if (pressure != null) throw new ResourceUnavailable(pressure);
             if (output.stop() == SafeTextAccumulator.Stop.CALLBACK_ERROR) throw new IllegalStateException();
             if (output.stop() != SafeTextAccumulator.Stop.NONE) return null;
+            block = activePressure.check(true);
+            if (block != null) throw new ResourceUnavailable(block);
+            if (cancelled.get()) return null;
             String answer = output.answer();
             cancelled.phase = "OUTPUT";
             if (answer == null || answer.isEmpty()) cancelled.detail = "OUTPUT_EMPTY";
             return answer;
         } finally {
-            if (!callbackPending) {
-                try { if (conversation != null) conversation.close(); }
-                finally { if (initialized) engine.close(); }
-            } else if (isDedicatedProcess()) {
-                // A failed native async start/finish leaves callback ownership uncertain.
-                // Discard only the private child process instead of closing live native state.
-                android.os.Process.killProcess(android.os.Process.myPid());
+            if (!initialized || creatingConversation || callbackPending) {
+                // Allocation, async ownership, or termination is uncertain: never reuse this process.
+                discardOwned(cancelled);
+                throw new IllegalStateException("native ownership uncertain");
+            } else {
+                try {
+                    if (conversation != null) conversation.close();
+                    engine.close();
+                } catch (Exception | Error failure) {
+                    // Do not close another native object after an uncertain teardown.
+                    discardOwned(cancelled);
+                    throw failure;
+                }
             }
         }
     }

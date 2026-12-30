@@ -16,6 +16,12 @@ class DeviceCoachRecoveryTest {
         assertFalse(DeviceCoachFailure.RESOURCES.requiresRetry)
         assertFalse(DeviceCoachFailure.REJECTED.requiresRetry)
         assertEquals(DeviceCoachFailure.RESOURCES,acceptedDeviceRequest(false,"resource",null).failure)
+        assertEquals(DeviceCoachFailure.TOTAL_RAM,acceptedDeviceRequest(false,"total_ram",null).failure)
+        assertEquals(DeviceCoachFailure.LOW_MEMORY,acceptedDeviceRequest(false,"low_memory",null).failure)
+        val blocked=acceptedDeviceRequest(false,"thermal_severe","partial synthetic text")
+        assertNull(blocked.answer)
+        assertEquals(DeviceCoachFailure.THERMAL_SEVERE,blocked.failure)
+        assertFalse(blocked.failure!!.requiresRetry)
         assertEquals(DeviceCoachFailure.REJECTED,acceptedDeviceRequest(false,"rejected",null).failure)
     }
     @Test fun transportFailuresDifferFromValidButFilteredOutput() {

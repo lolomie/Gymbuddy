@@ -64,6 +64,7 @@ internal fun acceptedDeviceRequest(ok: Boolean, status: String?, answer: String?
         "busy" -> DeviceCoachFailure.BUSY
         "resource" -> DeviceCoachFailure.RESOURCES
         "low_ram_device" -> DeviceCoachFailure.LOW_RAM_DEVICE
+        "total_ram" -> DeviceCoachFailure.TOTAL_RAM
         "low_memory" -> DeviceCoachFailure.LOW_MEMORY
         "available_ram" -> DeviceCoachFailure.AVAILABLE_RAM
         "thermal_severe" -> DeviceCoachFailure.THERMAL_SEVERE
@@ -90,6 +91,9 @@ internal fun standardBlock(s: ResourceSnapshot, installed: Boolean, enabled: Boo
     !installed -> DeviceCoachFailure.MODEL_UNAVAILABLE
     !enabled -> DeviceCoachFailure.CANCELLED
     s.lowMemory -> DeviceCoachFailure.LOW_MEMORY
+    s.availableBytes > s.totalBytes || s.thresholdBytes == null || s.thresholdBytes <= 0L ||
+        s.thresholdBytes > s.totalBytes -> DeviceCoachFailure.RESOURCE_UNKNOWN
+    s.availableBytes <= s.thresholdBytes -> DeviceCoachFailure.LOW_MEMORY
     s.availableBytes < DeviceCoachArtifact.MIN_AVAILABLE_RAM -> DeviceCoachFailure.AVAILABLE_RAM
     s.thermalApiAvailable && (s.thermalStatus == null || s.thermalStatus !in 0..6) -> DeviceCoachFailure.RESOURCE_UNKNOWN
     s.thermalApiAvailable && (s.thermalStatus ?: 0) >= 3 -> DeviceCoachFailure.THERMAL_SEVERE

@@ -13,6 +13,10 @@ class DeviceResourceDiagnosticTest {
         assertEquals(DeviceCoachFailure.TOTAL_RAM, standardBlock(ready.copy(totalBytes = DeviceCoachArtifact.MIN_TOTAL_RAM - 1), true, true))
         assertEquals(DeviceCoachFailure.AVAILABLE_RAM, standardBlock(ready.copy(availableBytes = DeviceCoachArtifact.MIN_AVAILABLE_RAM - 1), true, true))
         assertEquals(DeviceCoachFailure.LOW_MEMORY, standardBlock(ready.copy(lowMemory = true, availableBytes = 8L * 1024 * 1024 * 1024), true, true))
+        assertEquals(DeviceCoachFailure.RESOURCE_UNKNOWN, standardBlock(ready.copy(availableBytes = 8L * 1024 * 1024 * 1024), true, true))
+        assertEquals(DeviceCoachFailure.RESOURCE_UNKNOWN, standardBlock(ready.copy(thresholdBytes = null), true, true))
+        assertEquals(DeviceCoachFailure.RESOURCE_UNKNOWN, standardBlock(ready.copy(thresholdBytes = 0), true, true))
+        assertEquals(DeviceCoachFailure.LOW_MEMORY, standardBlock(ready.copy(thresholdBytes = ready.availableBytes), true, true))
         assertEquals(DeviceCoachFailure.THERMAL_SEVERE, standardBlock(ready.copy(thermalStatus = 3), true, true))
         assertEquals(DeviceCoachFailure.RESOURCE_UNKNOWN, standardBlock(ready.copy(thermalStatus = null), true, true))
         assertEquals(DeviceCoachFailure.RESOURCE_UNKNOWN, standardBlock(ready.copy(thermalStatus = 99), true, true))
@@ -43,6 +47,7 @@ class DeviceResourceDiagnosticTest {
     @Test fun workerErrorCodesRemainFiniteAndRecoverable() {
         val expected = mapOf(
             "low_ram_device" to DeviceCoachFailure.LOW_RAM_DEVICE,
+            "total_ram" to DeviceCoachFailure.TOTAL_RAM,
             "low_memory" to DeviceCoachFailure.LOW_MEMORY,
             "available_ram" to DeviceCoachFailure.AVAILABLE_RAM,
             "thermal_severe" to DeviceCoachFailure.THERMAL_SEVERE,

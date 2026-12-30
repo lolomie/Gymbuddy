@@ -286,6 +286,9 @@ internal fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, onlineKnowled
                 }
                 if (selected.source == CoachSource.DEVICE && run?.choice == selected && attemptedDevice && !interpreting && !cancelExplanation && generated == null)
                     Hint("Keine freigegebene Geräte-KI-Antwort. Geprüfte Offline-Antwort angezeigt.")
+                if (selected.source == CoachSource.DEVICE && run?.choice == selected && !attemptedDevice &&
+                    !interpreting && !cancelExplanation && generated == null && ans.evidence.isNotEmpty())
+                    Hint("Deine Trainingsauswertung basiert auf bestätigten Daten. Geräte-KI ergänzt nur allgemeine, quellenbasierte Wissensthemen.")
                 if (interpreting && !cancelExplanation && run?.choice == selected) {
                     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
