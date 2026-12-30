@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ws_work">Arbeit</string>
+    <string name="ws_warm">Warm-up</string>
+    <string name="ws_drop">Dropsatz</string>
+    <string name="ws_super">Supersatz</string>
+    <string name="ws_set_number">Satz %1$d</string>
+    <string name="ws_weight_value">%1$s kg</string>
+    <string name="ws_weight_open">Gewicht offen</string>
+    <string name="ws_access_row">Satz %1$d, %2$s, %3$d Wiederholungen, %4$s</string>
+    <string name="ws_access_rir">, Reserve %1$d</string>
+    <string name="ws_correct">Satz korrigieren</string>
+    <string name="ws_adjust">Satz anpassen</string>
+    <string name="ws_confirmed">Bestätigt</string>
+    <string name="ws_current_open">Aktueller Satz, offen</string>
+    <string name="ws_open">Offen</string>
+    <string name="ws_row_title">Satz %1$d · %2$s</string>
+    <string name="ws_row_load">%1$s kg × %2$d Wdh.</string>
+    <string name="ws_done">✓ Bestätigt</string>
+    <string name="ws_current">Aktueller Satz</string>
+    <string name="ws_suggested">Satz %1$d · Vorschlag</string>
+    <string name="ws_kind_menu">%1$s ▾</string>
+    <string name="ws_super_hint">Direkt zur nächsten Übung wechseln. Die Pause entfällt.</string>
+    <string name="ws_decrease">%1$s verringern</string>
+    <string name="ws_increase">%1$s erhöhen</string>
+    <string name="ws_weight">Gewicht · kg</string>
+    <string name="ws_reps">Wdh.</string>
+    <string name="ws_rir_hide">RIR ausblenden</string>
+    <string name="ws_optional">optional</string>
+    <string name="ws_rir_more">"RIR · %1$s  +"</string>
+    <string name="ws_reserve">Reserve · optional</string>
+    <string name="ws_rir_hint">Wie viele Wiederholungen wären noch möglich gewesen? 0 bis 10</string>
+    <string name="ws_save_correction">Korrektur speichern</string>
+    <string name="ws_confirm_set">Satz bestätigen</string>
+    <string name="ws_remove_set">Satz entfernen</string>
+    <string name="ws_remove_question">Satz entfernen?</string>
+    <string name="ws_invalid">0,01–3000 kg · 1–500 Wdh. · RIR 0–10</string>
+    <string name="ws_overview">Satzübersicht</string>
+    <string name="ws_overview_count">%1$d von %2$d bestätigt</string>
+    <string name="ws_correct_last">Letzten Satz korrigieren</string>
+    <string name="ws_header_set">Satz</string>
+    <string name="ws_header_kg">kg</string>
+    <string name="ws_header_kind">Art</string>
+</resources>

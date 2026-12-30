@@ -74,37 +74,72 @@ internal fun workoutSetAccessibility(number: Int, row: WorkoutSet): String =
         ", ${row.reps} Wiederholungen, ${row.kind}" +
         (row.rir?.let { ", Reserve $it" } ?: "")
 
+internal fun workoutKindResource(kind: String): Int? = when (kind) {
+    WORK -> R.string.ws_work
+    WARM -> R.string.ws_warm
+    "Dropsatz" -> R.string.ws_drop
+    SUPER -> R.string.ws_super
+    else -> null
+}
+
+internal fun workoutSetInput(value: Double, locale: Locale): String =
+    value.input().let { if (locale.language == "en") it.replace(',', '.') else it }
+
+internal class WorkoutSetCopy(private val s: GymUiStrings, val locale: Locale) {
+    fun text(id: Int, vararg args: Any) = s.text(id, *args)
+    fun kind(value: String) = workoutKindResource(value)?.let { s.text(it) } ?: value
+    fun load(kg: Double) = if (!(kg > 0.0)) "–"
+        else if (locale.language == "en") workoutDecimalText(kg, locale) ?: kg.fmt()
+        else kg.fmt()
+    fun accessibility(number: Int, row: WorkoutSet): String {
+        val weight = if (row.kg > 0) s.text(R.string.ws_weight_value, load(row.kg)) else s.text(R.string.ws_weight_open)
+        return s.text(R.string.ws_access_row, number, weight, row.reps, kind(row.kind)) +
+            (row.rir?.let { s.text(R.string.ws_access_rir, it) } ?: "")
+    }
+}
+
 @Composable
-internal fun WorkoutSetRow(number: Int, row: WorkoutSet, selected: Boolean, compact: Boolean, edit: () -> Unit) {
+private fun workoutSetCopy(): WorkoutSetCopy {
+    val s = gymSharedStrings()
+    val locale = gymSharedPresentationLocale()
+    return remember(s, locale) { WorkoutSetCopy(s, locale) }
+}
+
+@Composable
+internal fun WorkoutSetRow(number: Int, row: WorkoutSet, selected: Boolean, compact: Boolean,
+    copy: WorkoutSetCopy = workoutSetCopy(), edit: () -> Unit) {
+    val editLabel = copy.text(if (row.confirmed) R.string.ws_correct else R.string.ws_adjust)
+    val accessibility = copy.accessibility(number, row)
+    val state = copy.text(when {
+        row.confirmed -> R.string.ws_confirmed
+        selected -> R.string.ws_current_open
+        else -> R.string.ws_open
+    })
     val modifier = Modifier.fillMaxWidth()
         .background(if (selected) Raised else MaterialTheme.colorScheme.surface, rounded)
         .border(1.dp, if (selected) Accent else Color.Transparent, rounded)
-        .clickable(onClickLabel = if (row.confirmed) "Satz korrigieren" else "Satz anpassen", role = Role.Button, onClick = edit)
+        .clickable(onClickLabel = editLabel, role = Role.Button, onClick = edit)
         .heightIn(min = 48.dp)
         .semantics(mergeDescendants = true) {
-            contentDescription = workoutSetAccessibility(number, row)
-            stateDescription = when {
-                row.confirmed -> "Bestätigt"
-                selected -> "Aktueller Satz, offen"
-                else -> "Offen"
-            }
+            contentDescription = accessibility
+            stateDescription = state
         }
         .padding(horizontal = 10.dp, vertical = 6.dp)
-    val load = if (row.kg > 0) row.kg.fmt() else "–"
+    val load = copy.load(row.kg)
     if (compact) {
         Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text("Satz $number · ${row.kind}", color = MaterialTheme.colorScheme.onSurface,
+            Text(copy.text(R.string.ws_row_title, number, copy.kind(row.kind)), color = MaterialTheme.colorScheme.onSurface,
                 fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            Text("$load kg × ${row.reps} Wdh.", fontSize = 17.sp, fontWeight = FontWeight.Bold)
-            Text(when {
-                row.confirmed -> "✓ Bestätigt"
-                selected -> "Aktueller Satz"
-                else -> "Offen"
-            }, color = if (row.confirmed || selected) Accent else Muted, fontSize = 12.sp)
+            Text(copy.text(R.string.ws_row_load, load, row.reps), fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Text(copy.text(when {
+                row.confirmed -> R.string.ws_done
+                selected -> R.string.ws_current
+                else -> R.string.ws_open
+            }), color = if (row.confirmed || selected) Accent else Muted, fontSize = 12.sp)
         }
     } else {
         Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-            listOf(number.toString(), load, row.reps.toString(), row.kind).forEach {
+            listOf(number.toString(), load, row.reps.toString(), copy.kind(row.kind)).forEach {
                 Text(it, Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.Bold)
             }
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
@@ -129,6 +164,7 @@ fun Workout(
     completed: () -> Unit,
 ) {
     val data = stats.data
+    val setCopy = workoutSetCopy()
     val live = session.end == null
     val moves = data.movesOf(session.id)
     var add by remember { mutableStateOf(false) }
@@ -312,28 +348,28 @@ fun Workout(
                             Primary("Nächste Übung") { chosen = open.first().id }
                     }
                     if (live && sets.isNotEmpty()) {
-                        TrainingDisclosure("Satzübersicht", "${sets.count { it.confirmed }} von ${sets.size} bestätigt", showRows) { showRows = it }
+                        TrainingDisclosure(setCopy.text(R.string.ws_overview), setCopy.text(R.string.ws_overview_count, sets.count { it.confirmed }, sets.size), showRows) { showRows = it }
                         if (!showRows) sets.lastOrNull { it.confirmed }?.let { row ->
-                            TextButton({ editing = row.id }) { Text("Letzten Satz korrigieren") }
+                            TextButton({ editing = row.id }) { Text(setCopy.text(R.string.ws_correct_last)) }
                         }
                     }
                     if (!live || showRows) BoxWithConstraints(Modifier.fillMaxWidth()) {
                         val compact = compactWorkoutRows(maxWidth.value, LocalDensity.current.fontScale)
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             if (!compact) Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
-                                listOf("Satz", "kg", "Wdh.", "Art", "").forEach {
+                                listOf(setCopy.text(R.string.ws_header_set), setCopy.text(R.string.ws_header_kg), setCopy.text(R.string.ws_reps), setCopy.text(R.string.ws_header_kind), "").forEach {
                                     Text(it.uppercase(), Modifier.weight(1f), fontSize = 11.sp, color = Muted)
                                 }
                             }
                             sets.forEachIndexed { index, row ->
                                 key(row.id) {
-                                    WorkoutSetRow(index + 1, row, index == current && live, compact) { editing = row.id }
+                                    WorkoutSetRow(index + 1, row, index == current && live, compact, copy = setCopy) { editing = row.id }
                                 }
                             }
                         }
                     }
                     sets.firstOrNull { it.id == editing }?.let { row ->
-                        Drawer(if (row.confirmed) "Satz korrigieren" else "Satz anpassen", { editing = null }) {
+                        Drawer(setCopy.text(if (row.confirmed) R.string.ws_correct else R.string.ws_adjust), { editing = null }) {
                             SetEditor(sets.indexOf(row) + 1, row, move.goal.step, vm, live, data.options.haptic, true) { editing = null }
                         }
                     }
@@ -470,6 +506,7 @@ fun SetEditor(
     detail: Boolean = false,
     close: () -> Unit = {},
 ) {
+    val copy = workoutSetCopy()
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     fun saved() {
         if (haptics)
@@ -478,7 +515,7 @@ fun SetEditor(
             )
     }
 
-    var kg by rememberSaveable(row.kg) { mutableStateOf(row.kg.input()) }
+    var kg by rememberSaveable(row.kg) { mutableStateOf(workoutSetInput(row.kg, copy.locale)) }
     var reps by rememberSaveable(row.reps) { mutableStateOf(row.reps.toString()) }
     var rir by rememberSaveable(row.rir) { mutableStateOf(row.rir?.toString().orEmpty()) }
     var kind by rememberSaveable(row.kind) { mutableStateOf(row.kind) }
@@ -494,21 +531,22 @@ fun SetEditor(
         Modifier.fillMaxWidth().background(Raised, coachShape).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        @Composable
+        fun SetHeader() {
             Text(
-                "Satz $number" + if (row.confirmed) "" else " · Vorschlag",
+                copy.text(if (row.confirmed) R.string.ws_set_number else R.string.ws_suggested, number),
                 Modifier.padding(end = 8.dp),
                 fontWeight = FontWeight.Bold,
             )
+        }
+        @Composable
+        fun KindMenu() {
             Box {
-                TextButton({ expanded = true }) { Text("$kind ▾") }
+                TextButton({ expanded = true }) { Text(copy.text(R.string.ws_kind_menu, copy.kind(kind))) }
                 DropdownMenu(expanded, { expanded = false }) {
                     kinds.forEach { option ->
                         DropdownMenuItem(
-                            { Text(option) },
+                            { Text(copy.kind(option)) },
                             onClick = {
                                 kind = option
                                 expanded = false
@@ -518,8 +556,21 @@ fun SetEditor(
                 }
             }
         }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            if (maxWidth < 320.dp || LocalDensity.current.fontScale > 1.15f) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    SetHeader()
+                    KindMenu()
+                }
+            } else {
+                Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                    SetHeader()
+                    KindMenu()
+                }
+            }
+        }
 
-        if (kind == SUPER) Hint("Direkt zur nächsten Übung wechseln. Die Pause entfällt.")
+        if (kind == SUPER) Hint(copy.text(R.string.ws_super_hint))
 
         @Composable
         fun RowScope.Adjust(
@@ -530,7 +581,9 @@ fun SetEditor(
         ) {
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton({ adjust(-1) }, Modifier.semantics { contentDescription = "$label verringern" }) { Text("−", fontSize = 24.sp) }
+                    val decrease = copy.text(R.string.ws_decrease, label)
+                    val increase = copy.text(R.string.ws_increase, label)
+                    IconButton({ adjust(-1) }, Modifier.semantics { contentDescription = decrease }) { Text("−", fontSize = 24.sp) }
                     androidx.compose.foundation.text.BasicTextField(
                         value,
                         { if (it.matches(Regex("[0-9]{0,4}([.,][0-9]{0,2})?"))) change(it) },
@@ -555,7 +608,7 @@ fun SetEditor(
                                 keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal
                             ),
                     )
-                    IconButton({ adjust(1) }) { Icon(Icons.Default.Add, "$label erhöhen") }
+                    IconButton({ adjust(1) }) { Icon(Icons.Default.Add, increase) }
                 }
                 Hint(label)
             }
@@ -570,18 +623,17 @@ fun SetEditor(
 
                 val controls: @Composable RowScope.(Boolean) -> Unit = { weight ->
                     if (weight)
-                        Adjust("Gewicht · kg", kg, { kg = it }) { sign ->
+                        Adjust(copy.text(R.string.ws_weight), kg, { kg = it }) { sign ->
                             kg =
-                                (round(
-                                        ((kg.decimal() ?: 0.0) + step * sign).coerceIn(
-                                            0.0,
-                                            3000.0,
-                                        ) * 100
-                                    ) / 100)
-                                    .input()
+                                workoutSetInput(round(
+                                    ((kg.decimal() ?: 0.0) + step * sign).coerceIn(
+                                        0.0,
+                                        3000.0,
+                                    ) * 100
+                                ) / 100, copy.locale)
                         }
                     else
-                        Adjust("Wdh.", reps, { reps = it }) { sign ->
+                        Adjust(copy.text(R.string.ws_reps), reps, { reps = it }) { sign ->
                             reps = ((reps.toIntOrNull() ?: 0) + sign).coerceIn(1, 500).toString()
                         }
                 }
@@ -598,14 +650,14 @@ fun SetEditor(
         Adjustments()
         var reserve by rememberSaveable { mutableStateOf(rir.isNotBlank()) }
         TextButton({ reserve = !reserve }) {
-            Text(if (reserve) "RIR ausblenden" else "RIR · " + rir.ifBlank { "optional" } + "  +")
+            Text(if (reserve) copy.text(R.string.ws_rir_hide) else copy.text(R.string.ws_rir_more, rir.ifBlank { copy.text(R.string.ws_optional) }))
         }
         if (reserve) {
-            Field("Reserve · optional", rir, number = true) { rir = it }
-            Hint("Wie viele Wiederholungen wären noch möglich gewesen? 0 bis 10")
+            Field(copy.text(R.string.ws_reserve), rir, number = true) { rir = it }
+            Hint(copy.text(R.string.ws_rir_hint))
         }
         Primary(
-            if (row.confirmed) "Korrektur speichern" else "Satz bestätigen",
+            copy.text(if (row.confirmed) R.string.ws_save_correction else R.string.ws_confirm_set),
             candidate.valid(),
         ) {
             vm.runAction({
@@ -616,17 +668,17 @@ fun SetEditor(
             }
         }
         if (live && detail)
-            Confirm("Satz entfernen", "Satz entfernen?") { vm.runAction { dao.delete(row) } }
+            Confirm(copy.text(R.string.ws_remove_set), copy.text(R.string.ws_remove_question)) { vm.runAction { dao.delete(row) } }
     }
-    if (!candidate.valid() && kg.isNotEmpty()) Hint("0,01–3000 kg · 1–500 Wdh. · RIR 0–10")
+    if (!candidate.valid() && kg.isNotEmpty()) Hint(copy.text(R.string.ws_invalid))
     if (row.confirmed)
         TextButton({
             close()
-            kg = row.kg.input()
+            kg = workoutSetInput(row.kg, copy.locale)
             reps = row.reps.toString()
             rir = row.rir?.toString().orEmpty()
             kind = row.kind
         }) {
-            Text("Abbrechen")
+            Text(copy.text(R.string.shared_cancel))
         }
 }

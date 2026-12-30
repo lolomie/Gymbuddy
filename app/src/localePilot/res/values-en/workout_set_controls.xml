@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ws_work">Work set</string>
+    <string name="ws_warm">Warm-up</string>
+    <string name="ws_drop">Drop set</string>
+    <string name="ws_super">Superset</string>
+    <string name="ws_set_number">Set %1$d</string>
+    <string name="ws_weight_value">%1$s kg</string>
+    <string name="ws_weight_open">Weight not entered</string>
+    <string name="ws_access_row">Set %1$d, %2$s, %3$d repetitions, %4$s</string>
+    <string name="ws_access_rir">, reserve %1$d</string>
+    <string name="ws_correct">Correct set</string>
+    <string name="ws_adjust">Adjust set</string>
+    <string name="ws_confirmed">Confirmed</string>
+    <string name="ws_current_open">Current set, open</string>
+    <string name="ws_open">Open</string>
+    <string name="ws_row_title">Set %1$d · %2$s</string>
+    <string name="ws_row_load">%1$s kg × %2$d reps</string>
+    <string name="ws_done">✓ Confirmed</string>
+    <string name="ws_current">Current set</string>
+    <string name="ws_suggested">Set %1$d · Suggestion</string>
+    <string name="ws_kind_menu">%1$s ▾</string>
+    <string name="ws_super_hint">Move straight to the next exercise. Skip the rest period.</string>
+    <string name="ws_decrease">Decrease %1$s</string>
+    <string name="ws_increase">Increase %1$s</string>
+    <string name="ws_weight">Weight · kg</string>
+    <string name="ws_reps">Reps</string>
+    <string name="ws_rir_hide">Hide RIR</string>
+    <string name="ws_optional">optional</string>
+    <string name="ws_rir_more">"RIR · %1$s  +"</string>
+    <string name="ws_reserve">Reserve · optional</string>
+    <string name="ws_rir_hint">How many more repetitions could you have completed? 0 to 10</string>
+    <string name="ws_save_correction">Save correction</string>
+    <string name="ws_confirm_set">Confirm set</string>
+    <string name="ws_remove_set">Remove set</string>
+    <string name="ws_remove_question">Remove set?</string>
+    <string name="ws_invalid">0.01–3000 kg · 1–500 reps · RIR 0–10</string>
+    <string name="ws_overview">Set overview</string>
+    <string name="ws_overview_count">%1$d of %2$d confirmed</string>
+    <string name="ws_correct_last">Correct last set</string>
+    <string name="ws_header_set">Set</string>
+    <string name="ws_header_kg">kg</string>
+    <string name="ws_header_kind">Type</string>
+</resources>
