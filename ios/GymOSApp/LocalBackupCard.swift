@@ -91,12 +91,17 @@ struct LocalBackupCard: View {
             if let reviewed {
                 Divider()
                 Text(copy("backup.preview")).font(.headline).accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("backup.preview")
                 let counts = reviewed.candidate.counts
                 LabeledContent(copy("backup.count.workouts"), value: String(counts.completedWorkouts))
                 LabeledContent(copy("backup.count.sets"), value: String(counts.confirmedSets))
                 LabeledContent(copy("backup.count.exercises"), value: String(counts.exercises))
                 LabeledContent(copy("backup.count.plans"), value: String(counts.plans))
                 LabeledContent(copy("backup.count.cardio"), value: String(counts.cardioSessions))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(copy("backup.count.cardio"))
+                    .accessibilityValue(String(counts.cardioSessions))
+                    .accessibilityIdentifier("backup.count.cardio")
                 if counts.containsActiveWorkout { GymHint(title: copy("backup.importActive")) }
                 GymHint(title: copy("backup.replace.detail"))
                 Button(copy("backup.replace"), role: .destructive) { dialog = .replace }
@@ -114,9 +119,12 @@ struct LocalBackupCard: View {
         ), titleVisibility: .visible, presenting: dialog) { selected in
             switch selected {
             case .export: Button(copy("backup.export")) { prepareExport() }
+                .accessibilityIdentifier("backup.confirmExport")
             case .replace: Button(copy("backup.replace"), role: .destructive) { applyReviewed() }
+                .accessibilityIdentifier("backup.confirmReplace")
             }
             Button(copy("backup.cancel"), role: .cancel) {}
+                .accessibilityIdentifier("backup.cancelConfirmation")
         } message: { selected in Text(copy(selected.messageKey)) }
         .fileExporter(isPresented: $showExporter, document: document, contentType: .json, defaultFilename: "GYM.OS-backup") { result in
             document = nil
