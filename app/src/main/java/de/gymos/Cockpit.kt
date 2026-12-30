@@ -133,15 +133,22 @@ fun CoachFace(
     }
 }
 
-internal fun weekDayStatus(done: Boolean, planned: Boolean, today: Boolean): String = buildList {
-    if (today) add("Heute")
-    if (done) add("Abgeschlossen")
-    if (planned) add("Geplant")
-    if (!done && !planned) add("Kein Training geplant")
+internal fun weekDayStatus(done: Boolean, planned: Boolean, today: Boolean, s: GymUiStrings? = null): String = buildList {
+    if (today) add(s?.text(R.string.shared_today) ?: "Heute")
+    if (done) add(s?.text(R.string.ck_completed) ?: "Abgeschlossen")
+    if (planned) add(s?.text(R.string.ck_planned) ?: "Geplant")
+    if (!done && !planned) add(s?.text(R.string.ck_none_planned) ?: "Kein Training geplant")
 }.joinToString(", ")
+
+private fun todayLongDateFormatter(locale: Locale) =
+    if (locale.language == "en") DateTimeFormatter.ofPattern("EEEE, d MMMM", locale)
+    else DateTimeFormatter.ofPattern("EEEE, d. MMMM", Locale.GERMAN)
 
 @Composable
 fun WeekStrip(stats: Analysis) {
+    val s = gymSharedStrings()
+    val locale = gymSharedPresentationLocale()
+    val longDate = remember(locale) { todayLongDateFormatter(locale) }
     val data = stats.data
     val goal = data.weeklyOn(stats.today)
     val ratio by
@@ -165,12 +172,12 @@ fun WeekStrip(stats: Analysis) {
         val circle = if (fontScale > 1.25f) 42.dp else 32.dp
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (fontScale > 1.25f || availableWidth < 260.dp) {
-                Label("Diese Woche")
-                Hint("${stats.count} / $goal Einheiten")
+                Label(s.text(R.string.ck_week))
+                Hint(s.text(R.string.ck_sessions_count, stats.count, goal))
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) { Label("Diese Woche") }
-                    Hint("${stats.count} / $goal Einheiten")
+                    Box(Modifier.weight(1f)) { Label(s.text(R.string.ck_week)) }
+                    Hint(s.text(R.string.ck_sessions_count, stats.count, goal))
                 }
             }
             weekdays.indices.chunked(columns).forEach { dayIndices ->
@@ -184,16 +191,17 @@ fun WeekStrip(stats: Analysis) {
                                 date.toEpochDay() < (it.until ?: Long.MAX_VALUE)
                         }
                         val today = stats.today == date
-                        val spokenDate = date.format(DateTimeFormatter.ofPattern("EEEE, d. MMMM", Locale.GERMAN))
+                        val spokenDate = date.format(longDate)
+                        val spokenStatus = weekDayStatus(done, planned, today, s)
                         Column(
                             Modifier.weight(1f).clearAndSetSemantics {
                                 contentDescription = spokenDate
-                                stateDescription = weekDayStatus(done, planned, today)
+                                stateDescription = spokenStatus
                             },
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Text(
-                                weekdays[i],
+                                if (locale.language == "en") date.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, locale) else weekdays[i],
                                 fontSize = 12.sp,
                                 color = if (today) Accent else Muted,
                                 fontWeight = if (today) FontWeight.ExtraBold else FontWeight.Bold,
@@ -217,7 +225,7 @@ fun WeekStrip(stats: Analysis) {
                     repeat(columns - dayIndices.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
-            Hint("✓ Abgeschlossen · • Geplant · Ring: heute")
+            Hint(s.text(R.string.ck_week_legend))
             Track(ratio)
         }
     }
@@ -225,6 +233,9 @@ fun WeekStrip(stats: Analysis) {
 
 @Composable
 fun Overview(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit, open: (String) -> Unit) {
+    val s = gymSharedStrings()
+    val locale = gymSharedPresentationLocale()
+    val longDate = remember(locale) { todayLongDateFormatter(locale) }
     val data = stats.data
     val live = data.live
     val done = stats.history.firstOrNull { it.start.date(stats.zone) == stats.today }
@@ -235,41 +246,42 @@ fun Overview(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit, open: (String
     val reading = keepReading(stats, vm)
     val note = stats.voice(reading)
     Column {
-        Title("Heute")
-        Hint(stats.today.format(DateTimeFormatter.ofPattern("EEEE, d. MMMM", Locale.GERMAN)))
+        Title(s.text(R.string.shared_today))
+        Hint(stats.today.format(longDate))
     }
     if (rest) {
-        Label("Geplanter Ruhetag")
-        Heading("Erholung zählt.", 24)
-        Hint("Dein nächstes Training steht am " + next!!.first.short() + " an.")
-        Hint("Nächste Einheit · " + next!!.second.name)
-        Primary("Woche ansehen") { vm.destination.value = "gymos.calendar" }
+        Label(s.text(R.string.ck_rest))
+        Heading(s.text(R.string.ck_recovery), 24)
+        val nextDate = if (locale.language == "en") next!!.first.format(DateTimeFormatter.ofPattern("dd/MM/yy", locale)) else next!!.first.short()
+        Hint(s.text(R.string.ck_next_date, nextDate))
+        Hint(s.text(R.string.ck_next_named, next!!.second.name))
+        Primary(s.text(R.string.ck_view_week)) { vm.destination.value = "gymos.calendar" }
     } else {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (empty) {
-                        Heading(if (data.cardio.isEmpty()) "Dein erster Schritt." else "Dein erster Schritt im Krafttraining.", 24)
-                        Hint("Erstelle einen Plan oder starte direkt frei.")
+                        Heading(s.text(if (data.cardio.isEmpty()) R.string.ck_first_step else R.string.ck_first_strength), 24)
+                        Hint(s.text(R.string.ck_first_hint))
                     } else {
-                        Label(when { live != null -> "Training läuft"; done != null -> "Abgeschlossen"; else -> "Nächste Einheit" })
-                        Heading(live?.name ?: done?.name ?: next?.second?.name ?: "Freies Training", 24)
+                        Label(s.text(when { live != null -> R.string.ck_training_live; done != null -> R.string.ck_completed; else -> R.string.ck_next_session }))
+                        Heading(live?.name ?: done?.name ?: next?.second?.name ?: s.text(R.string.ck_free_training), 24)
                         when {
-                            live != null -> Hint("${data.movesOf(live.id).sumOf{data.setsOf(it.id).count{r->r.confirmed}}} bestätigte Sätze")
-                            done != null -> Hint("Einheit gespeichert")
+                            live != null -> Hint(s.text(R.string.ck_confirmed_count, data.movesOf(live.id).sumOf { data.setsOf(it.id).count { r -> r.confirmed } }))
+                            done != null -> Hint(s.text(R.string.ck_saved))
                             else -> next?.second?.let { day ->
                                 val items = data.targetsOf(day.id)
-                                Hint("${items.size} Übungen · ca. ${items.sumOf{it.goal.minutes()}} min")
+                                Hint(s.text(R.string.ck_moves_time, items.size, items.sumOf { it.goal.minutes() }))
                             }
                         }
                     }
                 }
                 if (live == null) { Spacer(Modifier.width(8.dp)); MusicButton(data, vm) }
             }
-            Primary(when { live != null -> "Training fortsetzen"; done != null -> "Ergebnis ansehen"; empty -> "Trainingsplan wählen"; else -> "Training starten" }) {
+            Primary(s.text(when { live != null -> R.string.shared_resume_training; done != null -> R.string.ck_result; empty -> R.string.ck_choose_plan; else -> R.string.ck_start })) {
                 when { live != null || empty -> go(1); done != null -> open(done.id); else -> vm.runAction({ go(1) }) { start(next?.second) } }
             }
-            if (empty) TextButton({ vm.runAction({ go(1) }) { start() } }, Modifier.fillMaxWidth()) { Text("Freies Training starten") }
+            if (empty) TextButton({ vm.runAction({ go(1) }) { start() } }, Modifier.fillMaxWidth()) { Text(s.text(R.string.ck_start_free)) }
         }
     }
     CardioQuickEntry(stats, vm)
@@ -291,14 +303,14 @@ fun Overview(stats: Analysis, vm: GymViewModel, go: (Int) -> Unit, open: (String
         }
     }
     if (empty) return
-    if (!rest && data.profile?.showWeight == true)
-        Route(
-            "Gewicht" +
-                (data.weights.maxByOrNull { it.day }?.let { "  " + it.grams.kgText() + " kg" }
-                    ?: " eintragen")
-        ) {
+    if (!rest && data.profile?.showWeight == true) {
+        val weight = data.weights.maxByOrNull { it.day }
+        val label = if (weight == null) s.text(R.string.ck_weight_enter) else
+            s.text(R.string.ck_weight_value, weight.grams.kgText().let { if (locale.language == "en") it.replace(',', '.') else it })
+        Route(label) {
             vm.destination.value = "gymos.weight"
         }
+    }
     HealthToday(stats.today)
 }
 

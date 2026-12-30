@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ck_week">Diese Woche</string>
+    <string name="ck_sessions_count">%1$d / %2$d Einheiten</string>
+    <string name="ck_completed">Abgeschlossen</string>
+    <string name="ck_planned">Geplant</string>
+    <string name="ck_none_planned">Kein Training geplant</string>
+    <string name="ck_week_legend">✓ Abgeschlossen · • Geplant · Ring: heute</string>
+    <string name="ck_rest">Geplanter Ruhetag</string>
+    <string name="ck_recovery">Erholung zählt.</string>
+    <string name="ck_next_date">Dein nächstes Training steht am %1$s an.</string>
+    <string name="ck_next_named">Nächste Einheit · %1$s</string>
+    <string name="ck_view_week">Woche ansehen</string>
+    <string name="ck_first_strength">Dein erster Schritt im Krafttraining.</string>
+    <string name="ck_first_step">Dein erster Schritt.</string>
+    <string name="ck_first_hint">Erstelle einen Plan oder starte direkt frei.</string>
+    <string name="ck_training_live">Training läuft</string>
+    <string name="ck_next_session">Nächste Einheit</string>
+    <string name="ck_free_training">Freies Training</string>
+    <string name="ck_confirmed_count">%1$d bestätigte Sätze</string>
+    <string name="ck_saved">Einheit gespeichert</string>
+    <string name="ck_moves_time">%1$d Übungen · ca. %2$d min</string>
+    <string name="ck_result">Ergebnis ansehen</string>
+    <string name="ck_choose_plan">Trainingsplan wählen</string>
+    <string name="ck_start">Training starten</string>
+    <string name="ck_start_free">Freies Training starten</string>
+    <string name="ck_weight_value">"Gewicht  %1$s kg"</string>
+    <string name="ck_weight_enter">Gewicht eintragen</string>
+</resources>

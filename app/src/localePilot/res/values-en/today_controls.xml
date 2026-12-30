@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ck_week">This week</string>
+    <string name="ck_sessions_count">%1$d / %2$d sessions</string>
+    <string name="ck_completed">Completed</string>
+    <string name="ck_planned">Planned</string>
+    <string name="ck_none_planned">No training planned</string>
+    <string name="ck_week_legend">✓ Completed · • Planned · Ring: today</string>
+    <string name="ck_rest">Planned rest day</string>
+    <string name="ck_recovery">Recovery counts.</string>
+    <string name="ck_next_date">Your next session is on %1$s.</string>
+    <string name="ck_next_named">Next session · %1$s</string>
+    <string name="ck_view_week">View week</string>
+    <string name="ck_first_strength">Your first step in strength training.</string>
+    <string name="ck_first_step">Your first step.</string>
+    <string name="ck_first_hint">Create a plan or start a free workout.</string>
+    <string name="ck_training_live">Training in progress</string>
+    <string name="ck_next_session">Next session</string>
+    <string name="ck_free_training">Free workout</string>
+    <string name="ck_confirmed_count">%1$d confirmed sets</string>
+    <string name="ck_saved">Session saved</string>
+    <string name="ck_moves_time">%1$d exercises · approx. %2$d min</string>
+    <string name="ck_result">View result</string>
+    <string name="ck_choose_plan">Choose a training plan</string>
+    <string name="ck_start">Start workout</string>
+    <string name="ck_start_free">Start free workout</string>
+    <string name="ck_weight_value">"Weight  %1$s kg"</string>
+    <string name="ck_weight_enter">Log weight</string>
+</resources>
