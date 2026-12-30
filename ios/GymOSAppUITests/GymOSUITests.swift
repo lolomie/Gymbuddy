@@ -194,4 +194,56 @@ final class GymOSUITests: XCTestCase {
         app.buttons["Fertig"].tap()
         XCTAssertTrue(app.tabBars.buttons["Fortschritt"].exists)
     }
+
+    func testOfflineCoachEnglishQuestionAndSource() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-gym.ios.language", "en"]
+        app.launch(); app.tabBars.buttons["Coach"].tap()
+        let field = app.descendants(matching: .any).matching(identifier: "knowledge.question").firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        for _ in 0..<4 where !field.isHittable { app.swipeUp() }
+        XCTAssertTrue(field.isHittable); field.tap(); field.typeText("What does RIR mean?")
+        let ask = app.buttons["knowledge.ask"]
+        for _ in 0..<3 where !ask.isHittable { app.swipeUp() }
+        XCTAssertTrue(ask.isEnabled); XCTAssertTrue(ask.isHittable); ask.tap()
+        let answer = app.staticTexts["knowledge.answer.rir"]
+        XCTAssertTrue(answer.waitForExistence(timeout: 5))
+        XCTAssertTrue(answer.label.contains("technically sound repetitions"))
+        let source = app.descendants(matching: .any).matching(identifier: "knowledge.source.FIT-RIR-2024").firstMatch
+        XCTAssertTrue(source.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["knowledge.limit.FIT-RIR-2024"].exists)
+        // Never tap a source in CI: external browsing must be a deliberate real-user action.
+        for _ in 0..<4 where !field.isHittable { app.swipeDown() }
+        XCTAssertTrue(field.isHittable); field.tap(); field.typeText("My knee hurts")
+        for _ in 0..<3 where !ask.isHittable { app.swipeUp() }
+        XCTAssertTrue(ask.isHittable); ask.tap()
+        XCTAssertTrue(app.staticTexts["knowledge.unsupported"].waitForExistence(timeout: 5))
+        XCTAssertFalse(answer.exists)
+        XCTAssertFalse(source.exists)
+        app.tabBars.buttons["Training"].tap()
+        XCTAssertTrue(app.staticTexts["Training plans"].waitForExistence(timeout: 5))
+        app.terminate(); app.launch(); app.tabBars.buttons["Coach"].tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["knowledge.unsupported"].exists)
+        XCTAssertFalse(answer.exists)
+    }
+
+    func testOfflineCoachGermanAccessibilityTopicPicker() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(de)", "-gym.ios.language", "de", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch(); app.tabBars.buttons["Coach"].tap()
+        let choose = app.buttons["knowledge.choose"]
+        XCTAssertTrue(choose.waitForExistence(timeout: 10))
+        for _ in 0..<7 where !choose.isHittable { app.swipeUp() }
+        XCTAssertTrue(choose.isHittable); choose.tap()
+        let option = app.buttons["Wiederholungen in Reserve (RIR)"]
+        XCTAssertTrue(option.waitForExistence(timeout: 5)); option.tap()
+        let answer = app.staticTexts["knowledge.answer.rir"]
+        XCTAssertTrue(answer.waitForExistence(timeout: 5))
+        for _ in 0..<6 where !answer.isHittable { app.swipeUp() }
+        XCTAssertTrue(answer.label.contains("technisch saubere Wiederholungen"))
+        XCTAssertTrue(app.staticTexts["knowledge.limit.FIT-RIR-2024"].exists)
+        XCTAssertTrue(app.tabBars.buttons["Fortschritt"].exists)
+    }
+
 }

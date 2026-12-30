@@ -188,9 +188,9 @@ struct CoachPreview: View {
                 Text(copy("coach.heading")).font(.title2.weight(.black)).accessibilityAddTraits(.isHeader)
                 GymHint(title: copy("coach.detail"))
             }
+            CoachKnowledgeCard()
             if let last = model.readState?.index.history.first { AsyncCompletedReview(sessionID: last.id) }
             else { GymHint(title: copy("review.empty")) }
-            GymFeatureNotice(title: copy("coach.ask"), detail: copy("coach.ask.detail"), icon: "bubble.left.and.bubble.right")
             GymFeatureNotice(title: copy("coach.review"), detail: copy("coach.review.detail"), icon: "calendar")
         }
     }
