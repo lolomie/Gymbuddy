@@ -1,0 +1,189 @@
+name: GYM.OS standalone compact model lab validation
+# One explicitly selected validation branch only; never runs on production pushes.
+on:
+  push:
+    branches: [compact-pilot-validation-20261230]
+permissions:
+  contents: read
+concurrency:
+  group: gymos-compact-pilot-validation
+  cancel-in-progress: true
+jobs:
+  synthetic-device:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: |
+            21
+            17
+      - name: Require Linux Android hardware acceleration
+        run: |
+          test -c /dev/kvm || { echo "::error::This runner lacks /dev/kvm; stop rather than running slow software emulation."; exit 1; }
+          # Ephemeral runner only, without modifying host policy or any user computer.
+          sudo chmod a+rw /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+      - name: Prepare disposable Android SDK and AVD
+        run: |
+          set -euo pipefail
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          avdmanager="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
+          test -x "$sdkmanager" && test -x "$avdmanager"
+          # Standard Android SDK packages only; no model, Google account or user APK.
+          "$sdkmanager" --install "platform-tools" "platforms;android-36" "build-tools;35.0.0" "emulator" "system-images;android-30;default;x86_64"
+          # Resolve the previously observed QEMU loader failure on this disposable Ubuntu runner.
+          qemu="$ANDROID_HOME/emulator/qemu/linux-x86_64/qemu-system-x86_64"
+          test -x "$qemu"
+          qemu_libs="$ANDROID_HOME/emulator/lib64:$ANDROID_HOME/emulator/lib64/qt/lib"
+          qemu_ldd() {
+            LD_LIBRARY_PATH="$qemu_libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd "$qemu"
+          }
+          dependencies="$(qemu_ldd)"
+          if grep -Eq '^[[:space:]]*libpulse\.so\.0[[:space:]]*=>[[:space:]]*not found' <<< "$dependencies"; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends libpulse0
+            dependencies="$(qemu_ldd)"
+          fi
+          if grep -F 'not found' <<< "$dependencies"; then
+            echo '::error::QEMU has unresolved shared libraries; stop without guessing additional packages.'
+            exit 1
+          fi
+          echo 'QEMU shared libraries resolved.'
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/gymos-avd"
+          printf 'ANDROID_AVD_HOME=%s\n' "$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | "$avdmanager" create avd --force --name gymos-ci --package "system-images;android-30;default;x86_64" --device pixel_6
+          test -f "$ANDROID_AVD_HOME/gymos-ci.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx gymos-ci
+      - name: Verify lab is absent unless explicitly enabled
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon projects | tee "$RUNNER_TEMP/projects-default.log"
+          ! grep -F "Project ':compactPilot'" "$RUNNER_TEMP/projects-default.log"
+      - name: Compile isolated debug lab and pure tests without a model
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon -PcompactModelPilot=true :compactPilot:testDebugUnitTest :compactPilot:lintDebug :compactPilot:assembleDebug :compactPilot:assembleDebugAndroidTest
+          ./gradlew --no-daemon -PcompactModelPilot=true :compactPilot:tasks --all | tee "$RUNNER_TEMP/lab-tasks.log"
+          ! grep -E '^assembleRelease([[:space:]]|$)' "$RUNNER_TEMP/lab-tasks.log"
+          apk=compactPilot/build/outputs/apk/debug/compactPilot-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -F "name='de.gymos.compactpilot'"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$apk" | tee "$RUNNER_TEMP/lab-permissions.log"
+          ! grep -F 'android.permission.INTERNET' "$RUNNER_TEMP/lab-permissions.log"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump xmltree "$apk" AndroidManifest.xml | grep -F ':compactai'
+          grep -F 'SYNTHETIC_LAB = false;' compactPilot/build/generated/source/buildConfig/debug/de/gymos/compactpilot/BuildConfig.java
+          python -c 'import xml.etree.ElementTree as E; r=E.parse("compactPilot/build/test-results/testDebugUnitTest/TEST-de.gymos.compactpilot.PilotSafetyTest.xml").getroot(); assert int(r.attrib["tests"])==6 and int(r.attrib["failures"])==0 and int(r.attrib["errors"])==0; print("PilotSafetyTest: six passed")'
+      - name: Build synthetic-only lab APK with every native library excluded
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon -PcompactModelPilot=true -PcompactPilotSynthetic=true :compactPilot:assembleDebug :compactPilot:assembleDebugAndroidTest
+          config="compactPilot/build/generated/source/buildConfig/debug/de/gymos/compactpilot/BuildConfig.java"
+          grep -F 'SYNTHETIC_LAB = true;' "$config"
+          apk=compactPilot/build/outputs/apk/debug/compactPilot-debug.apk
+          unzip -Z1 "$apk" > "$RUNNER_TEMP/lab-synthetic-files.log"
+          ! grep -E '\.so$' "$RUNNER_TEMP/lab-synthetic-files.log"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$apk" > "$RUNNER_TEMP/lab-synthetic-permissions.log"
+          ! grep -F 'android.permission.INTERNET' "$RUNNER_TEMP/lab-synthetic-permissions.log"
+      - name: Run two synthetic isolated lab entry and recreation tests
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_SERIAL=emulator-5554
+          emu="$ANDROID_HOME/emulator/emulator"
+          emu_log="$RUNNER_TEMP/gymos-emulator.log"
+          emulator_pid=''
+          cleanup() {
+            rc=$?
+            trap - EXIT
+            if [ "$rc" -ne 0 ]; then
+              echo '::group::Bounded emulator failure diagnostics'
+              timeout 10 adb devices -l || true
+              if [ -n "$emulator_pid" ]; then
+                ps -p "$emulator_pid" -o pid,stat,etime,comm || true
+              fi
+              tail -n 120 "$emu_log" 2>/dev/null || true
+              timeout 10 adb shell getprop sys.boot_completed || true
+              echo '::endgroup::'
+            fi
+            timeout 10 adb shell wm size reset >/dev/null 2>&1 || true
+            timeout 10 adb shell settings put system font_scale 1.0 >/dev/null 2>&1 || true
+            timeout 10 adb shell wm density reset >/dev/null 2>&1 || true
+            timeout 10 adb emu kill >/dev/null 2>&1 || true
+            if [ -n "$emulator_pid" ]; then
+              kill "$emulator_pid" 2>/dev/null || true
+            fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          test -f "$ANDROID_AVD_HOME/gymos-ci.ini"
+          "$emu" -list-avds | grep -Fx gymos-ci
+          "$emu" -version
+          timeout 20 adb start-server
+          "$emu" -avd gymos-ci -port 5554 -no-window -no-audio -no-snapshot -wipe-data -no-boot-anim -gpu swiftshader -accel on -memory 2048 -cores 2 >"$emu_log" 2>&1 &
+          emulator_pid=$!
+          deadline=$((SECONDS + 240))
+          until [ "$(timeout 8 adb get-state 2>/dev/null || true)" = device ]; do
+            if ! kill -0 "$emulator_pid" 2>/dev/null; then
+              echo '::error::Emulator process exited before ADB registration.'
+              exit 1
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo '::error::Emulator process did not register a usable ADB device within 240 seconds.'
+              exit 124
+            fi
+            sleep 3
+          done
+          echo 'ADB registration succeeded.'
+          deadline=$((SECONDS + 240))
+          until [ "$(timeout 8 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = 1 ]; do
+            if ! kill -0 "$emulator_pid" 2>/dev/null; then
+              echo '::error::Emulator exited before Android boot completed.'
+              exit 1
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo '::error::ADB connected, but Android boot did not complete within 240 seconds.'
+              exit 124
+            fi
+            sleep 3
+          done
+          echo 'Android boot completed.'
+          # Constrained hardware and exact compact 320dp viewport. No wider-layout assertion in this run.
+          adb shell wm size 840x1600
+          adb shell wm density 420
+          actual_size="$(adb shell wm size | tr -d '\r')"
+          actual_density="$(adb shell wm density | tr -d '\r')"
+          printf '%s\n%s\n' "$actual_size" "$actual_density"
+          grep -Fx 'Override size: 840x1600' <<< "$actual_size"
+          # wm may omit an override density when it equals the physical density.
+          effective_density="$(awk '/Physical density:/ {p=$3} /Override density:/ {o=$3} END {print o ? o : p}' <<< "$actual_density")"
+          test "$effective_density" = 420
+          # The verified 840px / 420dpi effective display is 320dp wide.
+          test $((840 * 160 / effective_density)) -eq 320
+          adb shell getprop ro.build.version.sdk
+          test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 30
+          adb shell cat /proc/meminfo | grep -E '^MemTotal:|^MemAvailable:'
+          mem_kb=$(adb shell cat /proc/meminfo | awk '/^MemTotal:/ {print $2}')
+          test "$mem_kb" -ge 1400000 && test "$mem_kb" -le 2200000
+          adb shell settings put system font_scale 2.0
+          test "$(adb shell settings get system font_scale | tr -d '\r')" = 2.0
+          adb shell input keyevent 82
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb install compactPilot/build/outputs/apk/debug/compactPilot-debug.apk
+          adb install compactPilot/build/outputs/apk/androidTest/debug/compactPilot-debug-androidTest.apk
+          adb shell pm clear de.gymos.compactpilot
+          tests="de.gymos.compactpilot.PilotEntryTest"
+          timeout 720 adb shell am instrument -w -e class "$tests" de.gymos.compactpilot.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/gymos-test.log"
+          grep -E '^OK \(2 tests\)' "$RUNNER_TEMP/gymos-test.log"
+          ! grep -E 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed|INSTRUMENTATION_ABORTED' "$RUNNER_TEMP/gymos-test.log"
+      # No model weights, user credentials, signing secrets, uploaded APKs/screenshots, or production endpoints.
