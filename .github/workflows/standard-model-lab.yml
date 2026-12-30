@@ -1,0 +1,71 @@
+name: Standard model lab (exact synthetic V25 prompts)
+on:
+  push:
+    branches: [standard-model-lab-v25-20261230]
+permissions:
+  contents: read
+jobs:
+  linux-cpu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify exact old V25 synthetic prompt parity before downloading any model
+        run: |
+          set -euo pipefail
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          "$sdkmanager" --install "platform-tools" "platforms;android-36" "build-tools;35.0.0"
+          test ! -f local.properties
+          ./gradlew --no-daemon -PlocalAiRuntime=false -PcrewUrl= -PcrewPush=false :app:testDebugUnitTest --tests de.gymos.StandardLabPromptParityTest
+          python3 -c 'import xml.etree.ElementTree as E; r=E.parse("app/build/test-results/testDebugUnitTest/TEST-de.gymos.StandardLabPromptParityTest.xml").getroot(); assert int(r.attrib["tests"])==1 and int(r.attrib["failures"])==0 and int(r.attrib["errors"])==0 and int(r.attrib["skipped"])==0; print("exact synthetic prompt parity verified")'
+      - name: Fetch and verify public immutable artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          lab="$RUNNER_TEMP/standard-model-lab"
+          mkdir -p "$lab/home"
+          cp tools/standard_model_lab.py "$lab/"
+          cd "$lab"
+          wheel=litert_lm_api-0.13.1-py3-none-manylinux_2_27_x86_64.whl
+          model=standard.litertlm
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 20 --max-time 120 --max-filesize 44865394 -o "$wheel" 'https://files.pythonhosted.org/packages/36/27/bb0c2e084d59938bc12f960db50e7e8e056337ed286f31468aaa39bc9d9a/litert_lm_api-0.13.1-py3-none-manylinux_2_27_x86_64.whl'
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 20 --max-time 300 --max-filesize 614236160 -o "$model" 'https://huggingface.co/litert-community/Qwen3-0.6B/resolve/3adacb36657dbe0119addf143782ed973c680716/Qwen3-0.6B.litertlm'
+          test "$(stat -c '%s' "$wheel")" = 44865394
+          test "$(stat -c '%s' "$model")" = 614236160
+          printf '%s  %s\n' b981d55e057be9664f30670d5c1faa6e738ad516a2617dbdac10dc6b5b409cca "$wheel" 555579ff2f4fd13379abe69c1c3ab5200f7338bc92471557f1d6614a6e5ab0b4 "$model" | sha256sum --check
+          python3 -m venv "$lab/venv"
+          printf '%s\n' 'litert-lm-api==0.13.1 --hash=sha256:b981d55e057be9664f30670d5c1faa6e738ad516a2617dbdac10dc6b5b409cca' > requirements.txt
+          "$lab/venv/bin/python" -m pip --isolated install --disable-pip-version-check --no-index --no-deps --require-hashes --find-links "$lab" -r requirements.txt
+      - name: Evaluate three bounded synthetic cases in loopback-only namespace
+        shell: bash
+        run: |
+          set -euo pipefail
+          lab="$RUNNER_TEMP/standard-model-lab"
+          cd "$lab"
+          cpu_pair="$(python3 -c 'import os; print(",".join(map(str, sorted(os.sched_getaffinity(0))[:2])))')"
+          host_ns="$(readlink /proc/self/ns/net)"
+          unverified=0
+          for case in rir hypertrophy negative_delta; do
+            set +e
+            sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -i HOME="$lab/home" PATH=/usr/bin:/bin LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
+              /usr/bin/timeout --kill-after=3s 45s /usr/bin/taskset -c "$cpu_pair" \
+              "$lab/venv/bin/python" -u "$lab/standard_model_lab.py" "$case" "$lab/standard.litertlm" "$host_ns"
+            rc=$?
+            set -e
+            if [ "$rc" = 7 ]; then
+              echo "Lexical rejection or semantic rubric unverified: $case"
+              unverified=1
+            elif [ "$rc" != 0 ]; then
+              echo "Stopped at loader/platform/runtime failure or timeout: case=$case exit=$rc"
+              exit "$rc"
+            fi
+          done
+          test "$unverified" = 0
+          # Never publish raw model output, model weights, user data or artifacts.
