@@ -75,6 +75,7 @@ internal class CrewClient(
     private val scope: CoroutineScope,
     private val vault: CrewSessionVault? = null,
     private val nowMillis: () -> Long = System::currentTimeMillis,
+    private val testHttpsConnection: ((URL) -> HttpsURLConnection)? = null,
     private val testTransport: (suspend (JSONObject) -> JSONObject)? = null,
 ) {
     private var session: CrewStoredSession? = null
@@ -104,7 +105,12 @@ internal class CrewClient(
         return withContext(Dispatchers.IO) {
             val url = BuildConfig.CREW_URL
             check(url.startsWith("https://"))
-            val c = URL(url).openConnection() as HttpsURLConnection
+            val endpoint = URL(url)
+            val c = if (testHttpsConnection != null) {
+                check(BuildConfig.DEBUG && BuildConfig.CREW_CONTRACT_TEST &&
+                    url == "https://127.0.0.1:8443/v1")
+                testHttpsConnection.invoke(endpoint)
+            } else endpoint.openConnection() as HttpsURLConnection
             try {
                 c.instanceFollowRedirects = false
                 c.connectTimeout = 10000

@@ -15,7 +15,9 @@ val withAppearancePreview = providers.gradleProperty("appearancePreview").orNull
 // Translation QA resources enter only deliberately requested debug builds.
 val withLocalePilot = providers.gradleProperty("localePilot").orNull == "true"
 val withOnlineKnowledgePreview = providers.gradleProperty("onlineKnowledgePreview").orNull == "true"
+val withCrewContract = providers.gradleProperty("crewContractTest").orNull == "true"
 val crewUrl = providers.gradleProperty("crewUrl").orNull.orEmpty()
+require(!withCrewContract || crewUrl == "https://127.0.0.1:8443/v1")
 require(crewUrl.isEmpty() || crewUrl.matches(Regex("https://[a-zA-Z0-9.-]+(:[0-9]+)?/v1")))
 val withPush = providers.gradleProperty("crewPush").orNull=="true"
 require(!withPush || crewUrl.isNotEmpty())
@@ -28,6 +30,9 @@ require(localConfig.getProperty("coachAppSecret", "").isBlank()) {
     "coachAppSecret aus local.properties entfernen. Persönlichen Testzugang in der App erzeugen."
 }
 val coachConfigured = coachUrl.isNotEmpty()
+require(!withCrewContract || (!coachConfigured && !withPush && !withLocalAi && !withLocalePilot && !withOnlineKnowledgePreview && !withAppearancePreview)) {
+    "CREW contract test is isolated from cloud coach, push and native inference."
+}
 if (coachConfigured) {
     val uri = runCatching { URI(coachUrl) }.getOrNull()
     require(uri?.scheme == "https" && uri.host != null && uri.userInfo == null &&
@@ -57,6 +62,7 @@ android {
     buildTypes {
         getByName("debug") {
             buildConfigField("String", "CREW_URL", javaString(crewUrl))
+            buildConfigField("boolean", "CREW_CONTRACT_TEST", withCrewContract.toString())
             buildConfigField("String", "COACH_URL", javaString(coachUrl))
             buildConfigField("boolean", "LOCALE_PILOT", withLocalePilot.toString())
             buildConfigField("boolean", "APPEARANCE_PREVIEW", withAppearancePreview.toString())
@@ -64,6 +70,7 @@ android {
         }
         getByName("release") {
             buildConfigField("String", "CREW_URL", javaString(""))
+            buildConfigField("boolean", "CREW_CONTRACT_TEST", "false")
             buildConfigField("String", "COACH_URL", javaString(""))
             buildConfigField("boolean", "LOCALE_PILOT", "false")
             buildConfigField("boolean", "APPEARANCE_PREVIEW", "false")
