@@ -53,7 +53,7 @@ internal fun PlanGeneratorSheet(data: Snapshot, vm: GymViewModel, close: () -> U
                 Heading(s.text(R.string.pg_day,shortDay(day.weekday),day.name), 18)
                 Hint(s.plural(R.plurals.pg_exercise_time,day.exercises.size,day.exercises.size,current.estimatedMinutes[index]))
                 day.exercises.forEach { move ->
-                    Text(s.text(R.string.pg_move,move.name,move.goal.count,move.goal.low,move.goal.high), style = MaterialTheme.typography.bodyMedium)
+                    Text(s.text(R.string.pg_move,move.name ?: move.id.orEmpty(),move.goal.count,move.goal.low,move.goal.high), style = MaterialTheme.typography.bodyMedium)
                 }
             }
             Hint(if (locale.language == "en") s.text(R.string.pg_note) else current.note)
