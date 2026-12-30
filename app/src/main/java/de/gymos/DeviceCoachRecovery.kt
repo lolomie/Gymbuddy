@@ -9,7 +9,7 @@ internal enum class DeviceCoachFailure(val message: String, val requiresRetry: B
     WORKER_ERROR("Das Modell konnte keine Antwort erzeugen. Basis-Coach aktiv; bitte nur bewusst erneut versuchen."),
     PROTOCOL("Die Modellantwort konnte nicht gelesen werden. Basis-Coach aktiv."),
     BUSY("Der vorherige Modellprozess wird noch beendet. Basis-Coach aktiv."),
-    REJECTED("Keine passende Modellantwort. Der Offline-Coach bleibt verfügbar.", false),
+    REJECTED("Keine freigegebene Modellantwort. Die geprüfte Offline-Antwort bleibt verfügbar.", false),
     TIMEOUT("Die Geräte-KI hat zu lange gebraucht. Basis-Coach aktiv; keine automatische Wiederholung."),
     STORAGE("Der Sicherheitsstatus konnte nicht gespeichert werden. Basis-Coach aktiv."),
     CANCELLED("Geräte-KI abgebrochen. Basis-Coach bleibt verfügbar.", false),

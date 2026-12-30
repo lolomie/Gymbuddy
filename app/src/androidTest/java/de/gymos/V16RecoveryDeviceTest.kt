@@ -89,7 +89,9 @@ class V16RecoveryDeviceTest {
             val stats = Analysis(Snapshot())
             val greeting = Question("hey")
             val local = LocalCoach.ask(stats, greeting)
-            assertNotNull(local.deviceCoachPrompt(stats.data, greeting))
+            assertNull(local.deviceCoachPrompt(stats.data, greeting))
+            val grounded = Question("Was ist RIR?")
+            assertNotNull(LocalCoach.ask(stats, grounded).deviceCoachPrompt(stats.data, grounded))
             val staleNative = CoachChoice(CoachSource.DEVICE, vm.coachChoice.value.revision)
             assertNull(runBlocking { vm.explainCoach(staleNative, local, stats, greeting) })
             val failure = acceptedDeviceRequest(true, "answer", "")
@@ -100,7 +102,7 @@ class V16RecoveryDeviceTest {
                 compose.onNodeWithContentDescription("Frage senden").performClick()
                 compose.waitUntil(10_000) { compose.onAllNodesWithText(answer).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText(answer).assertExists()
-                compose.onNodeWithText("KI antwortet lokal …").assertDoesNotExist()
+                compose.onNodeWithText("Geräte-KI wird geprüft und vorbereitet …").assertDoesNotExist()
                 compose.onNodeWithText("Cloud-Frage vorbereiten").assertDoesNotExist()
             }
             send("hey", "Hey! Was möchtest du über dein Training wissen?")

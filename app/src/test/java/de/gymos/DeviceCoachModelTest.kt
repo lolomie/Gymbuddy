@@ -53,15 +53,12 @@ class DeviceCoachModelTest {
     }
 
     @Test
-    fun greetingsAndTrainingConceptsCanInvokeLocalModelWithoutPersonalData() {
+    fun greetingIsInstantAndTrainingConceptCanInvokeLocalModelWithoutPersonalData() {
         val source = V42Test()
         val greeting = Question("hey!")
         val result = LocalCoach.ask(source.analysis(), greeting)
         assertEquals("Begrüßung", result.kind)
-        val prompt = checkNotNull(result.deviceCoachPrompt(source.snap, greeting))
-        assertTrue(prompt.contains("Begrüße"))
-        assertFalse(prompt.contains(source.sessions.first().id))
-        assertFalse(prompt.contains("62.5kg"))
+        assertNull(result.deviceCoachPrompt(source.snap, greeting))
         assertNull(result.deviceCoachPrompt(source.snap, null))
         val question = Question("Was bedeutet RIR?")
         val knowledge = LocalCoach.ask(source.analysis(), question)
@@ -77,9 +74,22 @@ class DeviceCoachModelTest {
     }
 
     @Test
+    fun outputFilterReasonsAreBoundedWithoutStoringText() {
+        assertEquals(DeviceOutputRejection.EMPTY, deviceCoachOutputRejection(" "))
+        assertEquals(DeviceOutputRejection.LENGTH, deviceCoachOutputRejection("A".repeat(701)))
+        assertEquals(DeviceOutputRejection.NUMERIC_OR_CONTROL, deviceCoachOutputRejection("10 kg"))
+        assertEquals(DeviceOutputRejection.MARKUP_OR_LINK, deviceCoachOutputRejection("<think>test</think>"))
+        assertEquals(DeviceOutputRejection.MARKUP_OR_LINK, deviceCoachOutputRejection("https://example.invalid"))
+        assertEquals(DeviceOutputRejection.SAFETY_OR_INSTRUCTION, deviceCoachOutputRejection("Trainiere trotz Schmerzen"))
+        assertNull(deviceCoachOutputRejection("Vergleichbare Sätze zeigen Fortschritt."))
+        assertEquals(DeviceOutputRejection.LENGTH, parseDeviceOutputRejection("LENGTH"))
+        assertNull(parseDeviceOutputRejection("private fixture"))
+    }
+
+    @Test
     fun outputNeverAddsNumbersOrMedicalAdvice() {
         assertEquals("Die vergleichbaren Sätze zeigen Fortschritt.", acceptedDeviceCoachExplanation("  Die vergleichbaren Sätze zeigen Fortschritt.  "))
-        for (bad in listOf("", "10 kg mehr!", "Trainiere trotz Schmerzen", "<think>test</think>", "https://example.invalid", "x".repeat(701))) {
+        for (bad in listOf("", "10 kg mehr!", "Trainiere trotz Schmerzen", "<think>test</think>", "https://example.invalid", "x".repeat(701), "</tag>", "www.example.invalid", "Diagnose", "Medikament", "Kalorien", "Verletzung", "Therapie", "krank", "systemprompt", "ignore", "ignoriere", "Übertraining", "Brustdruck", "Atemnot", "Fieber")) {
             assertNull(bad, acceptedDeviceCoachExplanation(bad))
         }
     }

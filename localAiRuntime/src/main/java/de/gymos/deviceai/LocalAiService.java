@@ -139,7 +139,7 @@ public final class LocalAiService extends Service {
         try { target.send(msg); } catch (RemoteException | RuntimeException ignored) { }
     }
 
-    private boolean verify(File file, AtomicBoolean cancelled) throws Exception {
+    private boolean verify(File file, AtomicBoolean cancelled, ResourceCheckGate gate) throws Exception {
         if (!file.isFile() || file.length() != MODEL_BYTES) return false;
         MessageDigest sha = MessageDigest.getInstance("SHA-256");
         byte[] buffer = new byte[128 * 1024];
@@ -148,6 +148,8 @@ public final class LocalAiService extends Service {
             int n;
             while ((n = input.read(buffer)) != -1) {
                 if (cancelled.get()) return false;
+                String block = gate.check(false);
+                if (block != null) throw new ResourceUnavailable(block);
                 length += n;
                 if (length > MODEL_BYTES) return false;
                 sha.update(buffer, 0, n);
@@ -206,9 +208,13 @@ public final class LocalAiService extends Service {
 
     private String infer(String prompt, Request cancelled) throws Exception {
         if (!isDedicatedProcess()) throw new IllegalStateException();
+        if (cancelled.get()) return null;
+        ResourceCheckGate gate = new ResourceCheckGate(android.os.SystemClock::elapsedRealtime, this::resourceBlock);
+        String block = gate.check(true);
+        if (block != null) throw new ResourceUnavailable(block);
         cancelled.phase = "VERIFY"; phase("verify");
         File model = new File(new File(getNoBackupFilesDir(), "local-coach"), "qwen3-0.6b.litertlm");
-        if (!verify(model, cancelled)) {
+        if (!verify(model, cancelled, gate)) {
             if (cancelled.get()) return null;
             cancelled.detail = "MODEL_INTEGRITY"; throw new IllegalStateException();
         }
@@ -217,7 +223,7 @@ public final class LocalAiService extends Service {
         // CPU is the conservative portable default; no vendor GPU libraries or network required.
         File cache = new File(getCacheDir(), "local-ai-runtime");
         if (!cache.isDirectory() && !cache.mkdirs()) throw new ResourceUnavailable("cache_unavailable");
-        String block = resourceBlock();
+        block = gate.check(true);
         if (block != null) throw new ResourceUnavailable(block);
         if (cancelled.get()) return null;
         cancelled.phase = "INITIALIZE"; phase("initialize");

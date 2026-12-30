@@ -21,7 +21,7 @@ import org.junit.runner.RunWith
 class DeviceCoachDiagnosticDeviceTest {
     @get:Rule val compose=createComposeRule()
     @Test fun statusRequiresExplicitTapAndShowsOnlyTypedMetadataAtLargeFont() {
-        val diagnostic=checkNotNull(DeviceWorkerDiagnostic.parse("GENERATE|OUTPUT_LIMIT|LT1S|LT5S|LT15S|LT30S|1|0")).display()
+        val diagnostic=checkNotNull(DeviceWorkerDiagnostic.parse("OUTPUT|NONE|LT5S|LT15S|LT15S|GE30S|1|0")).display() + "\nAusgabefilter: ${checkNotNull(parseDeviceOutputRejection("NUMERIC_OR_CONTROL")).name}."
         val calls=AtomicInteger()
         compose.setContent {
             var status by remember { mutableStateOf<String?>(null) }

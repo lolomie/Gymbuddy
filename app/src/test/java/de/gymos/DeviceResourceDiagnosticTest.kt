@@ -34,6 +34,12 @@ class DeviceResourceDiagnosticTest {
         assertTrue(ready.copy(thermalStatus = null, thermalApiAvailable = false).technicalText().contains("nicht verfügbar"))
     }
 
+    @Test fun resourceBlockBeforeOrDuringVerificationKeepsBoundedDiagnostic() {
+        assertEquals("START", DeviceWorkerDiagnostic.parse("START|NONE|UNKNOWN|UNKNOWN|UNKNOWN|LT1S|0|0")?.phase)
+        assertEquals("VERIFY", DeviceWorkerDiagnostic.parse("VERIFY|NONE|LT15S|UNKNOWN|UNKNOWN|LT15S|0|0")?.phase)
+        assertEquals(DeviceCoachFailure.AVAILABLE_RAM, acceptedDeviceRequest(false, "available_ram", null).failure)
+    }
+
     @Test fun workerErrorCodesRemainFiniteAndRecoverable() {
         val expected = mapOf(
             "low_ram_device" to DeviceCoachFailure.LOW_RAM_DEVICE,

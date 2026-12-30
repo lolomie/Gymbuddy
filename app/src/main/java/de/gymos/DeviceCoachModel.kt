@@ -52,12 +52,14 @@ internal fun copyVerifiedModel(
 /** Build a small, entirely local prompt exclusively from the deterministic coach's verified evidence. */
 internal fun Answer.deviceCoachPrompt(data: Snapshot, question: Question? = null): String? {
     if (painStop || options.isNotEmpty()) return null
-    if (kind in setOf("Begrüßung", "Trainingswissen")) {
+    // A greeting has a complete deterministic answer. Do not initialize a model just to say hello.
+    if (kind == "Begrüßung") return null
+    if (kind == "Trainingswissen") {
         val task = question?.publicConversationTask() ?: return null
-        if (task.greeting != (kind == "Begrüßung")) return null
+        if (task.greeting) return null
         return ("Du bist ein kurzer, freundlicher Krafttrainings-Coach. Antworte auf Deutsch in höchstens zwei kurzen Sätzen. " +
             "Keine erfundenen persönlichen Informationen, keine Diagnosen, keine Diät oder konkrete Lastangaben, keine Links, keine Zahlen. " +
-            "Antworte nur auf diese allgemeine Aufgabe: ${task.instruction}").takeIf { it.length <= DeviceCoachArtifact.MAX_PROMPT_CHARS }
+            "Gib ausschließlich die eigentliche Antwort aus, ohne Namen, Platzhalter, Aufzählung oder Markdown. Antworte nur auf diese allgemeine Aufgabe: ${task.instruction}").takeIf { it.length <= DeviceCoachArtifact.MAX_PROMPT_CHARS }
     }
     if (evidence.isEmpty()) return null
     val task = when {
@@ -101,11 +103,22 @@ internal fun Answer.deviceCoachPrompt(data: Snapshot, question: Question? = null
     return prompt.takeIf { it.length <= DeviceCoachArtifact.MAX_PROMPT_CHARS }
 }
 
-/** Generative text can never replace the actual deterministic result or make numerical claims. */
-internal fun acceptedDeviceCoachExplanation(raw: String?): String? {
-    val output = raw?.trim()?.replace(Regex("\\s+"), " ") ?: return null
-    if (output.isBlank() || output.length > 700 || output.any { it.isDigit() || it.isISOControl() }) return null
+/** Only these non-content categories may be persisted or shown in the diagnostic. */
+internal enum class DeviceOutputRejection { EMPTY, LENGTH, NUMERIC_OR_CONTROL, MARKUP_OR_LINK, SAFETY_OR_INSTRUCTION }
+private fun normalizeDeviceOutput(raw: String?): String? = raw?.trim()?.replace(Regex("\\s+"), " ")
+internal fun deviceCoachOutputRejection(raw: String?): DeviceOutputRejection? {
+    val output = normalizeDeviceOutput(raw)
+    if (output.isNullOrBlank()) return DeviceOutputRejection.EMPTY
+    if (output.length > 700) return DeviceOutputRejection.LENGTH
+    if (output.any { it.isDigit() || it.isISOControl() }) return DeviceOutputRejection.NUMERIC_OR_CONTROL
     val s = output.lowercase(Locale.ROOT)
-    if (listOf("<think", "</", "http", "www.", "diagnos", "medikament", "kalorien", "schmerz", "verletz", "therapie", "krank", "systemprompt", "ignore", "ignoriere", "übertraining", "brustdruck", "atemnot", "fieber").any(s::contains)) return null
-    return output
+    if (listOf("<think", "</", "http", "www.").any(s::contains)) return DeviceOutputRejection.MARKUP_OR_LINK
+    if (listOf("diagnos", "medikament", "kalorien", "schmerz", "verletz", "therapie", "krank", "systemprompt", "ignore", "ignoriere", "übertraining", "brustdruck", "atemnot", "fieber").any(s::contains)) return DeviceOutputRejection.SAFETY_OR_INSTRUCTION
+    return null
 }
+internal fun parseDeviceOutputRejection(value: String?): DeviceOutputRejection? =
+    DeviceOutputRejection.entries.firstOrNull { it.name == value }
+/** Generative text can never replace the actual deterministic result or make numerical claims. */
+internal fun acceptedDeviceCoachExplanation(raw: String?): String? =
+    normalizeDeviceOutput(raw)?.takeIf { deviceCoachOutputRejection(it) == null }
+

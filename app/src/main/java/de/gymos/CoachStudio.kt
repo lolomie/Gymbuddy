@@ -285,13 +285,13 @@ internal fun Ask(a: Analysis, vm: GymViewModel, go: (Int) -> Unit, onlineKnowled
                     }
                 }
                 if (selected.source == CoachSource.DEVICE && run?.choice == selected && attemptedDevice && !interpreting && !cancelExplanation && generated == null)
-                    Hint("Modell antwortet gerade nicht. Offline-Antwort angezeigt.")
+                    Hint("Keine freigegebene Geräte-KI-Antwort. Geprüfte Offline-Antwort angezeigt.")
                 if (interpreting && !cancelExplanation && run?.choice == selected) {
                     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                             Spacer(Modifier.width(8.dp))
-                            Text(if (run?.choice?.source == CoachSource.DEVICE) "KI antwortet lokal …" else "KI antwortet …", style = MaterialTheme.typography.bodySmall)
+                            Text(if (run?.choice?.source == CoachSource.DEVICE) "Geräte-KI wird geprüft und vorbereitet …" else "KI antwortet …", style = MaterialTheme.typography.bodySmall)
                         }
                         TextButton({ cancelExplanation = true }) { Text("Abbrechen") }
                     }

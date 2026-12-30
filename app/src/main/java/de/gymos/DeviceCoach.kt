@@ -188,7 +188,7 @@ internal class DeviceCoach private constructor(private val context: Context) {
 
     suspend fun explain(answer: Answer, snapshot: Snapshot, question: Question? = null): String? {
         val prompt = answer.deviceCoachPrompt(snapshot, question) ?: return null
-        return generate(prompt, ::acceptedDeviceCoachExplanation)
+        return generate(prompt, ::acceptedDeviceCoachExplanation, ::deviceCoachOutputRejection)
     }
 
     internal suspend fun generateImpulse(persona: String): String? {
@@ -202,13 +202,14 @@ internal class DeviceCoach private constructor(private val context: Context) {
             "Keine persönliche Behauptung, keine Zahlen, keine Diagnosen, keine Links, kein toxischer Leistungsdruck.", ::validatedGeneratedImpulse)
     }
 
-    private suspend fun generate(prompt: String, accept: (String?) -> String?): String? {
+    private suspend fun generate(prompt: String, accept: (String?) -> String?, outputFilter: ((String?) -> DeviceOutputRejection?)? = null): String? {
         if (!_state.value.enabled || !runtime || prompt.isBlank() || prompt.length > DeviceCoachArtifact.MAX_PROMPT_CHARS || !lock.tryLock()) return null
         var pendingWritten = false
         var failure: DeviceCoachFailure? = null
         var phase = DeviceAttemptPhase.APP_PREFLIGHT
         var attempted = false
         var workerDiagnostic: DeviceWorkerDiagnostic? = null
+        var outputRejection: DeviceOutputRejection? = null
         try {
             if (SystemClock.elapsedRealtime() < cooldownUntil) {
                 _state.value = _state.value.copy(message = "Die vorige Geräte-KI wird noch beendet. Versuche es in einigen Sekunden erneut.")
@@ -223,6 +224,7 @@ internal class DeviceCoach private constructor(private val context: Context) {
             val committed = withContext(NonCancellable + Dispatchers.IO) {
                 try { prefs.edit().putBoolean("generationPending", true)
                     .remove("lastWorkerDiagnostic")
+                    .remove("lastOutputRejection")
                     .putLong("generationStartedMs", System.currentTimeMillis()).commit() }
                 catch (_: Exception) { false }
             }
@@ -239,8 +241,10 @@ internal class DeviceCoach private constructor(private val context: Context) {
             failure = response.failure
             if (failure != null) return null
             val result = accept(response.answer)
-            if (result == null) failure = DeviceCoachFailure.REJECTED
-            else phase = DeviceAttemptPhase.SUCCESS
+            if (result == null) {
+                failure = DeviceCoachFailure.REJECTED
+                outputRejection = outputFilter?.invoke(response.answer)
+            } else phase = DeviceAttemptPhase.SUCCESS
             return result
         } catch (e: CancellationException) {
             // Normal cancellation is not a crash, but allow native teardown time before another request.
@@ -272,6 +276,7 @@ internal class DeviceCoach private constructor(private val context: Context) {
                         runCatching { prefs.edit().putString("lastAttemptOutcome", failure?.name ?: "ANSWER")
                             .putString("lastAttemptPhase", phase.name)
                             .putString("lastWorkerDiagnostic", workerDiagnostic?.encode())
+                            .putString("lastOutputRejection", if (failure == DeviceCoachFailure.REJECTED) outputRejection?.name else null)
                             .putLong("lastAttemptAtMs", System.currentTimeMillis()).commit() }
                     }
                 }
@@ -370,9 +375,14 @@ internal class DeviceCoach private constructor(private val context: Context) {
             else "$typed · $phase · vor ${((System.currentTimeMillis()-whenMs)/60_000L).coerceAtLeast(0L)} Min."
         }.getOrNull()
         val worker = runCatching { DeviceWorkerDiagnostic.parse(prefs.getString("lastWorkerDiagnostic", null)) }.getOrNull()
+        val outputRejection = runCatching {
+            if (prefs.getString("lastAttemptOutcome", null) == DeviceCoachFailure.REJECTED.name)
+                parseDeviceOutputRejection(prefs.getString("lastOutputRejection", null)) else null
+        }.getOrNull()
         val fallback = "${snapshot.technicalText()}\nAktuelle Vorprüfung: ${current?.name ?: "BEREIT"}." +
             "\nLetzter Anfrageversuch: ${attempt ?: "noch nicht erfasst"}." +
             (worker?.let { "\n${it.display()}" } ?: "") +
+            (outputRejection?.let { "\nAusgabefilter: ${it.name}." } ?: "") +
             "\nSicherheits-/Prozessverlauf: ${last?.name ?: "kein gespeicherter Status"}. "
         if (Build.VERSION.SDK_INT < 30) return@withContext fallback + "Android stellt keine Prozessdiagnose bereit."
         try {
